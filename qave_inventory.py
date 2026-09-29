@@ -12,7 +12,7 @@ Build a double-clickable app:
     ./build_mac.sh
 """
 
-import re, sys
+import re, subprocess, sys
 from collections import Counter
 from datetime import datetime
 
@@ -28,8 +28,10 @@ from PyQt5.QtGui import QFont, QColor, QPalette, QKeySequence, QDesktopServices
 import inventory_store as store
 
 APP_TITLE   = "Qave Inventory"
-APP_VERSION = "1.0.4"         # bump this for each release, then push a matching tag (v1.0.4)
+APP_VERSION = "1.0.5"         # bump this for each release, then push a matching tag (v1.0.5)
 REFRESH_MS = 60_000          # pull changes from the sheet every minute
+REPO        = "shivthakar-vital/qave-inventory"
+INSTALL_CMD = f"curl -fsSL https://raw.githubusercontent.com/{REPO}/main/install.sh | bash"
 
 INK, MUTED = "#1A1A18", "#999996"
 GREEN, AMBER, RED = "#3B6D11", "#854F0B", "#A32D2D"
@@ -79,6 +81,11 @@ STYLESHEET = """
     QPushButton#addBtn:disabled { background: #8CCDB8; border-color: #8CCDB8; }
     QPushButton#removeBtn { background: #FCEBEB; color: #A32D2D; border: 1px solid #F7C1C1; }
     QPushButton#removeBtn:hover { background: #F7C1C1; }
+    QPushButton#update {
+        background: #2A78D6; color: #FFFFFF; border: none; font-weight: bold;
+        padding: 3px 12px; font-size: 11px;
+    }
+    QPushButton#update:hover { background: #1F63B8; }
     QScrollBar:vertical { background: #F5F5F2; width: 8px; border-radius: 4px; }
     QScrollBar::handle:vertical { background: #CCCCC8; border-radius: 4px; min-height: 30px; }
 """
@@ -168,6 +175,9 @@ def _filter_combo(options, on_change):
     return combo
 
 STATUS_RANK = {s: i for i, s in enumerate(store.STATUSES)}
+
+def _version_tuple(v):
+    return tuple(int(x) for x in re.findall(r"\d+", v or "")[:3])
 
 
 # ── background work ───────────────────────────────────────────────────────────
@@ -849,6 +859,126 @@ class OrdersDialog(QDialog):
         _reselect(self.table, keep)
 
 
+# ── loans ─────────────────────────────────────────────────────────────────────
+
+NO_PLACE = "(no note)"
+
+class LoansDialog(QDialog):
+    """Every unit on loan, across all items: where it is, since when, and who loaned it."""
+
+    def __init__(self, win):
+        super().__init__(win)
+        self.win = win
+        self.setWindowTitle("On loan")
+        self.setMinimumSize(900, 460)
+
+        title = QLabel("On loan")
+        title.setStyleSheet("font-size:16px; font-weight:bold;")
+        self.summary = QLabel()
+        self.summary.setStyleSheet(f"color:{MUTED}; font-size:12px;")
+        self.search = _search_box("Search items, serial numbers, places…", self.refresh)
+        self.where = QComboBox()
+        self.where.setMinimumWidth(220)
+        self.where.currentIndexChanged.connect(self.refresh)
+        head = QHBoxLayout()
+        head.addWidget(self.search, 1)
+        head.addWidget(self.where)
+
+        self.table = QTableWidget(0, 5)
+        self.table.setHorizontalHeaderLabels(["Item", "Serial number", "Where", "Since", "Loaned by"])
+        hdr = self.table.horizontalHeader()
+        hdr.setSectionResizeMode(0, QHeaderView.Stretch)
+        hdr.setSectionResizeMode(2, QHeaderView.Stretch)
+        for col, width in ((1, 150), (3, 130), (4, 130)):
+            hdr.setSectionResizeMode(col, QHeaderView.Fixed)
+            self.table.setColumnWidth(col, width)
+        self.table.verticalHeader().setVisible(False)
+        self.table.verticalHeader().setDefaultSectionSize(40)
+        self.table.setSelectionBehavior(QTableWidget.SelectRows)
+        self.table.setSelectionMode(QTableWidget.SingleSelection)
+        self.table.setEditTriggers(QTableWidget.NoEditTriggers)
+        self.table.setShowGrid(False)
+        self.table.setWordWrap(False)
+        self.table.setFocusPolicy(Qt.NoFocus)
+        self.table.setSortingEnabled(True)
+        self.table.sortByColumn(2, Qt.AscendingOrder)        # grouped by place
+        self.table.doubleClicked.connect(self._return)
+
+        ret = QPushButton("↩ Return…")
+        ret.setObjectName("addBtn")
+        ret.clicked.connect(self._return)
+        close = QPushButton("Close")
+        close.clicked.connect(self.accept)
+        btns = QHBoxLayout()
+        btns.addWidget(ret)
+        btns.addStretch()
+        btns.addWidget(close)
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(20, 16, 20, 16)
+        root.setSpacing(10)
+        root.addWidget(title)
+        root.addWidget(self.summary)
+        root.addLayout(head)
+        root.addWidget(self.table)
+        root.addLayout(btns)
+        self.refresh()
+
+    def _loans(self):
+        return [(it, u) for it in self.win.items for u in it["units"] if u["status"] == "loaned"]
+
+    def _fill_places(self, loans):
+        counts = Counter(u.get("loaned_to") or NO_PLACE for _, u in loans)
+        current = self.where.currentData()
+        self.where.blockSignals(True)
+        self.where.clear()
+        self.where.addItem(f"All places ({len(loans)})", None)
+        for place, n in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0].lower())):
+            self.where.addItem(f"{place} ({n})", place)
+        self.where.setCurrentIndex(max(0, self.where.findData(current)))
+        self.where.blockSignals(False)
+
+    def refresh(self, *_):
+        loans = self._loans()
+        places = {u.get("loaned_to") or NO_PLACE for _, u in loans}
+        self.summary.setText(f"{len(loans)} unit(s) on loan in {len(places)} place(s)" if loans
+                             else "Nothing is on loan.")
+        self._fill_places(loans)
+        where, query = self.where.currentData(), self.search.text().strip().lower()
+        shown = [(it, u) for it, u in loans
+                 if (where is None or (u.get("loaned_to") or NO_PLACE) == where)
+                 and (not query or any(query in (x or "").lower() for x in
+                                       (it["name"], u["serial"], u.get("loaned_to"), u.get("loaned_by"))))]
+        keep = _selected_row_id(self.table)
+        _reset_rows(self.table, len(shown))
+        for r, (it, u) in enumerate(shown):
+            since = u.get("loaned_at") or u.get("updated_at", "")
+            item = SortItem(it["name"])
+            item.setData(Qt.UserRole, u["id"])
+            item.setData(Qt.UserRole + 1, it["id"])
+            item.setFont(QFont("Helvetica", 13, QFont.Bold))
+            place = SortItem(u.get("loaned_to") or NO_PLACE)
+            place.setForeground(QColor(UNIT_COLORS["loaned"]))
+            place.setToolTip(u.get("loaned_to", ""))
+            when = SortItem(_ago(since), since)
+            when.setToolTip(since)
+            when.setForeground(QColor(MUTED))
+            by = SortItem(u.get("loaned_by") or u.get("updated_by", ""))
+            by.setForeground(QColor(MUTED))
+            for c, cell in enumerate((item, SortItem(u["serial"]), place, when, by)):
+                self.table.setItem(r, c, cell)
+        self.table.setSortingEnabled(True)
+        _reselect(self.table, keep)
+
+    def _return(self, *_):
+        row = self.table.currentRow()
+        cell = self.table.item(row, 0) if row >= 0 else None
+        if cell is None:
+            QMessageBox.information(self, "No selection", "Select a unit first.")
+            return
+        self.win._return_loan(cell.data(Qt.UserRole + 1), cell.data(Qt.UserRole), self)
+
+
 # ── check out / return ────────────────────────────────────────────────────────
 
 class MoveDialog(QDialog):
@@ -941,7 +1071,7 @@ class InventoryApp(QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle(f"{APP_TITLE} {APP_VERSION}")
-        self.resize(980, 640)
+        self.resize(1120, 660)
         self.setMinimumSize(760, 480)
         self.setStyleSheet(STYLESHEET)
 
@@ -953,7 +1083,10 @@ class InventoryApp(QMainWindow):
         self.pool = QThreadPool(self)
         self.pool.setMaxThreadCount(1)
         self._tasks = set()
-        self._units_dlg = self._orders_dlg = None
+        self._units_dlg = self._orders_dlg = self._loans_dlg = None
+        self.net_pool = QThreadPool(self)          # update checks, kept off the sheet queue
+        self._net_tasks = set()
+        self.latest = None
 
         self._build_ui()
         self._refresh_table()
@@ -962,6 +1095,7 @@ class InventoryApp(QMainWindow):
         self.timer.timeout.connect(lambda: self._sync(quiet=True))
         self.timer.start(REFRESH_MS)
         QTimer.singleShot(0, self._connect)
+        QTimer.singleShot(1500, self._check_for_update)
 
     def _build_ui(self):
         central = QWidget()
@@ -1002,6 +1136,9 @@ class InventoryApp(QMainWindow):
         self.orders_btn = QPushButton("Orders")
         self.orders_btn.setToolTip("Everything on order: mark received, cancel, or open order links")
         self.orders_btn.clicked.connect(self._open_orders)
+        self.loans_btn = QPushButton("On loan")
+        self.loans_btn.setToolTip("Every unit on loan: where it is and since when")
+        self.loans_btn.clicked.connect(self._open_loans)
         settings_btn = QPushButton("⚙ Settings")
         settings_btn.clicked.connect(self._open_settings)
 
@@ -1013,9 +1150,10 @@ class InventoryApp(QMainWindow):
         top.addWidget(self.qty_input, 1, 2)
         top.addWidget(self.add_btn, 1, 3)
         top.setColumnMinimumWidth(4, 20)
-        top.addWidget(self.orders_btn, 1, 5)
-        top.addWidget(self.sync_btn, 1, 6)
-        top.addWidget(settings_btn, 1, 7)
+        top.addWidget(self.loans_btn, 1, 5)
+        top.addWidget(self.orders_btn, 1, 6)
+        top.addWidget(self.sync_btn, 1, 7)
+        top.addWidget(settings_btn, 1, 8)
         top.setColumnStretch(0, 1)
         root.addLayout(top)
 
@@ -1025,6 +1163,7 @@ class InventoryApp(QMainWindow):
         self.stat_labels = {}
         for key, title, color in [("total", "Total items", INK), ("units", "Units in stock", INK),
                                   ("low", "Low stock / issues", AMBER), ("out", "Out of stock", RED),
+                                  ("loaned", "On loan", UNIT_COLORS["loaned"]),
                                   ("ordered", "On order", UNIT_COLORS["loaned"])]:
             card = QFrame()
             card.setStyleSheet("QFrame { background: #EEECEA; border-radius: 8px; }")
@@ -1061,11 +1200,11 @@ class InventoryApp(QMainWindow):
         filters.addWidget(self.count_lbl)
         root.addLayout(filters)
 
-        self.table = QTableWidget(0, 5)
-        self.table.setHorizontalHeaderLabels(["Item", "Type", "Qty", "Status", "Last change"])
+        self.table = QTableWidget(0, 6)
+        self.table.setHorizontalHeaderLabels(["Item", "Type", "Qty", "Status", "Order", "Last change"])
         hdr = self.table.horizontalHeader()
         hdr.setSectionResizeMode(0, QHeaderView.Stretch)
-        for col, width in ((1, 120), (2, 60), (4, 175)):
+        for col, width in ((1, 120), (2, 60), (4, 150), (5, 175)):
             hdr.setSectionResizeMode(col, QHeaderView.Fixed)
             self.table.setColumnWidth(col, width)
         hdr.setSectionResizeMode(3, QHeaderView.ResizeToContents)
@@ -1119,6 +1258,12 @@ class InventoryApp(QMainWindow):
         self.conn_lbl = QLabel()
         self.conn_lbl.setStyleSheet("font-size:11px;")
         status_row.addWidget(self.status_lbl, 1)
+        self.update_btn = QPushButton()
+        self.update_btn.setObjectName("update")
+        self.update_btn.hide()
+        self.update_btn.clicked.connect(self._install_update)
+        status_row.addWidget(self.update_btn)
+        status_row.addSpacing(10)
         status_row.addWidget(self.conn_lbl)
         version_lbl = QLabel(f"v{APP_VERSION}")
         version_lbl.setStyleSheet(f"color:{MUTED}; font-size:11px; margin-left:10px;")
@@ -1317,6 +1462,8 @@ class InventoryApp(QMainWindow):
             self._units_dlg.refresh()
         if self._orders_dlg:
             self._orders_dlg.refresh()
+        if self._loans_dlg:
+            self._loans_dlg.refresh()
         if msg:
             self._set_status(msg(data) if callable(msg) else msg)
 
@@ -1412,8 +1559,12 @@ class InventoryApp(QMainWindow):
             change_item.setForeground(QColor(MUTED))
             change_item.setToolTip(it.get("updated_at", ""))
 
-            for c, cell in enumerate((name_item, type_item, qty_item, status_item, change_item)):
+            link = it.get("order_link", "")
+            order_item = SortItem("", (0 if link else 1, link.lower()))
+            for c, cell in enumerate((name_item, type_item, qty_item, status_item, order_item, change_item)):
                 self.table.setItem(r, c, cell)
+            if link:
+                self.table.setCellWidget(r, 4, _link_label(link))
         self.table.setSortingEnabled(True)
         _reselect(self.table, keep)
 
@@ -1424,6 +1575,9 @@ class InventoryApp(QMainWindow):
         open_orders = [o for o in self.orders if o["status"] == "ordered"]
         self.stat_labels["ordered"].setText(str(len(open_orders)))
         self.orders_btn.setText(f"Orders ({len(open_orders)})" if open_orders else "Orders")
+        on_loan = sum(u["status"] == "loaned" for i in self.items for u in i["units"])
+        self.stat_labels["loaned"].setText(str(on_loan))
+        self.loans_btn.setText(f"On loan ({on_loan})" if on_loan else "On loan")
 
     # ── actions ───────────────────────────────────────────────────────────────
 
@@ -1623,6 +1777,65 @@ class InventoryApp(QMainWindow):
         v = dlg.values()
         self._do(lambda: self.backend.receive_order(order_id, **v),
                  f'Received {v["qty"]}× {it["name"]}.')
+
+    def _open_loans(self):
+        self._loans_dlg = LoansDialog(self)
+        self._loans_dlg.exec_()
+        self._loans_dlg = None
+
+    def _return_loan(self, item_id, unit_id, parent=None):
+        it = next((i for i in self.items if i["id"] == item_id), None)
+        if it is None:
+            return
+        dlg = MoveDialog(parent or self, it, "serial", out=False)
+        dlg.unit.setCurrentIndex(max(0, dlg.unit.findData(unit_id)))
+        if dlg.exec_() != QDialog.Accepted: return
+        v = dlg.values()
+        serial = self._unit(it, v["unit_id"]).get("serial")
+        self._do(lambda: self.backend.return_unit(item_id, v["unit_id"], v["status"], v["note"]),
+                 f'{serial} returned ({v["status"]}).')
+
+    # ── updates ───────────────────────────────────────────────────────────────
+
+    def _check_for_update(self):
+        def latest():
+            import requests
+            r = requests.get(f"https://api.github.com/repos/{REPO}/releases/latest",
+                             headers={"Accept": "application/vnd.github+json"}, timeout=8)
+            r.raise_for_status()
+            return r.json().get("tag_name", "")
+
+        task = _Task(latest)
+
+        def got(tag):
+            self._net_tasks.discard(task)
+            if _version_tuple(tag) > _version_tuple(APP_VERSION):
+                self.latest = tag
+                self.update_btn.setText(f"⬆ Update to {tag}")
+                self.update_btn.setToolTip("A newer version is available. Click to install it.")
+                self.update_btn.show()
+
+        task.signals.done.connect(got)
+        task.signals.failed.connect(lambda _: self._net_tasks.discard(task))   # offline: try later
+        self._net_tasks.add(task)
+        self.net_pool.start(task)
+        QTimer.singleShot(6 * 3600 * 1000, self._check_for_update)
+
+    def _install_update(self):
+        if not (getattr(sys, "frozen", False) and sys.platform == "darwin"):
+            _open_link(f"https://github.com/{REPO}/releases/latest")
+            return
+        reply = QMessageBox.question(
+            self, "Update Qave Inventory",
+            f"Install {self.latest} now?\n\nThe app will close, update, and reopen by itself "
+            "in about a minute. Your settings and the inventory data aren't affected.",
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.Yes)
+        if reply != QMessageBox.Yes:
+            return
+        subprocess.Popen(["/bin/bash", "-c", INSTALL_CMD], start_new_session=True,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self._set_status("Updating… the app will reopen by itself.")
+        QTimer.singleShot(800, QApplication.quit)
 
     def _cancel_order(self, o):
         reply = QMessageBox.question(self._orders_dlg or self, "Cancel order",

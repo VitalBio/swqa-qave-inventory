@@ -18,7 +18,9 @@ look for **Chip: Apple M…**.
 From now on, open it like any other app: press **⌘ Space**, type `Qave`, and press
 **Return**. You'll also find it in Launchpad and your Applications folder.
 
-> **To update** to a newer version later, run the same line again.
+> **To update:** when a new version is out, a blue **⬆ Update to v…** button appears in the
+> bottom bar of the app. Click it and the app updates and reopens by itself. (Running the
+> install line again works too.)
 
 ## Step 2: Connect to the shared inventory
 

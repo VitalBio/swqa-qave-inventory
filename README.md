@@ -16,8 +16,13 @@ so several people can use the app at once and anyone can view the data in the br
 - **Serial-numbered items** are loaned out unit by unit, with a note of where each one went.
   Each unit has a status: working, loaned, broken, in repairs, or dormant
 - **Batches** (e.g. discs): each has a nickname, serial number, and quantity
+- **On loan tracker**: see every loaned unit, where it is, since when, and who loaned it,
+  filtered by place (e.g. "Lab 3 (2)"), and return units from there
 - **Orders**: record what's been ordered (quantity, where to order it, and a note), see
-  everything on order, and mark orders received to add the stock automatically
+  everything on order, and mark orders received to add the stock automatically. Each item's
+  order link is shown on the main page, one click away
+- **Built-in updates**: when a new version is released, an **⬆ Update** button appears in
+  the app and installs it with one click
 - Low-stock and out-of-stock highlighting, with an adjustable alert level
 - **Sorting and filters on every table**: click a column header to sort, and click again
   to reverse. The main list filters by type and by status (low stock, out of stock, on
@@ -119,6 +124,13 @@ item's name or type, use **Edit…**.
 
 Every movement, with its note, is recorded in the **Log** tab.
 
+### On loan
+
+Click **On loan (N)** at the top right to see every loaned unit across all items: the item,
+serial number, where it is, since when, and who loaned it. Use the place filter (e.g.
+"Lab 3 — Priya (2)") or search to narrow it down, and **↩ Return…** to check a unit back
+in. The **On loan** card on the main page shows the total.
+
 ### Orders
 
 Select an item and click **🛒 Order…** to record an order. Enter how many were ordered,
@@ -143,8 +155,8 @@ orders. Click **Orders** (top right) to see them all. From there you can:
 
 **Units** tab: one row per serial-numbered unit or batch
 
-| id | item_id | item | nickname | serial | qty | status | notes | loaned_to | updated_at | updated_by |
-|----|---------|------|----------|--------|-----|--------|-------|-----------|------------|------------|
+| id | item_id | item | nickname | serial | qty | status | notes | loaned_to | loaned_at | loaned_by | updated_at | updated_by |
+|----|---------|------|----------|--------|-----|--------|-------|-----------|-----------|-----------|------------|------------|
 
 **Types** tab: `name` and `tracking` (`serial`, `batch`, or `count`)
 

@@ -26,7 +26,7 @@ TIME_FMT = "%Y-%m-%d %H:%M"
 
 INV_HEADERS  = ["id", "name", "type", "qty", "order_link", "updated_at", "updated_by"]
 UNIT_HEADERS = ["id", "item_id", "item", "nickname", "serial", "qty", "status", "notes",
-                "loaned_to", "updated_at", "updated_by"]
+                "loaned_to", "loaned_at", "loaned_by", "updated_at", "updated_by"]
 TYPE_HEADERS = ["name", "tracking"]
 ORDER_HEADERS = ["id", "item_id", "item", "qty", "link", "note", "status",
                  "ordered_at", "ordered_by", "received_at", "received_by"]
@@ -94,7 +94,7 @@ def load_cache():
         i.setdefault("order_link", "")
         for u in i.setdefault("units", []):
             for k, v in (("nickname", ""), ("qty", 1), ("status", "working"),
-                         ("notes", ""), ("loaned_to", "")):
+                         ("notes", ""), ("loaned_to", ""), ("loaned_at", ""), ("loaned_by", "")):
                 u.setdefault(k, v)
     return {"items": items, "types": raw.get("types") or [dict(t) for t in DEFAULT_TYPES],
             "orders": raw.get("orders", [])}
@@ -372,12 +372,15 @@ class Backend:
         if "serial" in changes or "nickname" in changes:
             self._check_unit(items, it, changes.get("serial", u["serial"]),
                              changes.get("nickname", u["nickname"]), unit_id)
-        if changes.get("status", "loaned") != "loaned":
-            changes["loaned_to"] = ""
+        if changes.get("status", "loaned") != "loaned":           # no longer on loan
+            changes.update(loaned_to="", loaned_at="", loaned_by="")
+        elif changes.get("status") == "loaned" and u["status"] != "loaned":
+            changes.update(loaned_at=_now(), loaned_by=self.user)
         diff = []
         for k, v in changes.items():
             if u.get(k, "") != v:
-                diff.append(f'{k}: {u.get(k) or "—"} → {v or "—"}')
+                if k not in ("loaned_at", "loaned_by"):       # bookkeeping, not worth logging
+                    diff.append(f'{k}: {u.get(k) or "—"} → {v or "—"}')
                 u[k] = v
         if diff:
             self._recount(it)
@@ -404,7 +407,7 @@ class Backend:
         u = self._find_unit(it, unit_id)
         if u["status"] == "loaned":
             raise InventoryError(f'{u["serial"]} is already on loan ({u["loaned_to"] or "no note"}).')
-        u["status"], u["loaned_to"] = "loaned", loaned_to
+        u.update(status="loaned", loaned_to=loaned_to, loaned_at=_now(), loaned_by=self.user)
         self._update_units(it, [self._stamp(u)])
         self._update(self._stamp(it))
         self._log("loan", unit_label(it, u), "loaned", it["qty"], loaned_to)
@@ -417,7 +420,7 @@ class Backend:
         if u["status"] != "loaned":
             raise InventoryError(f'{u["serial"]} is not on loan.')
         was = u["loaned_to"]
-        u["status"], u["loaned_to"] = status, ""
+        u.update(status=status, loaned_to="", loaned_at="", loaned_by="")
         self._update_units(it, [self._stamp(u)])
         self._update(self._stamp(it))
         self._log("return", unit_label(it, u), f"returned from {was}" if was else "returned",
@@ -683,7 +686,8 @@ class SheetsBackend(Backend):
             it["units"].append({"id": unit_id, "serial": cell["serial"], "nickname": cell["nickname"],
                                 "qty": _to_int(cell["qty"]) if cell["qty"] else 1,
                                 "status": cell["status"].lower(), "notes": cell["notes"],
-                                "loaned_to": cell["loaned_to"],
+                                "loaned_to": cell["loaned_to"], "loaned_at": cell["loaned_at"],
+                                "loaned_by": cell["loaned_by"],
                                 "updated_at": cell["updated_at"], "updated_by": cell["updated_by"]})
             self._unit_rows[unit_id] = r
 
