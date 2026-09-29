@@ -14,6 +14,10 @@ Each item has a type, and each type has a tracking mode:
   • batch  – "units" are batches: nickname + serial + quantity (e.g. Disc)
 For serial and batch items, the item's qty is derived from its units.
 
+Checking out always means lending: serial units are marked "loaned"; counted
+items and batches get a loan record (the Loans tab) and their stock goes down
+until they're returned. Removing stock (used up, broken, …) is separate.
+
 Orders track stock that has been ordered but not yet received: quantity,
 where to order it (link), and a note. Receiving an order adds the stock.
 """
@@ -28,6 +32,8 @@ INV_HEADERS  = ["id", "name", "type", "qty", "order_link", "updated_at", "update
 UNIT_HEADERS = ["id", "item_id", "item", "nickname", "serial", "qty", "status", "notes",
                 "loaned_to", "loaned_at", "loaned_by", "updated_at", "updated_by"]
 TYPE_HEADERS = ["name", "tracking"]
+LOAN_HEADERS = ["id", "item_id", "item", "unit_id", "batch", "qty", "loaned_to", "status",
+                "loaned_at", "loaned_by", "returned_at", "returned_by"]
 ORDER_HEADERS = ["id", "item_id", "item", "qty", "link", "note", "status",
                  "ordered_at", "ordered_by", "received_at", "received_by"]
 LOG_HEADERS  = ["timestamp", "user", "action", "item", "change", "qty_after", "note"]
@@ -97,7 +103,7 @@ def load_cache():
                          ("notes", ""), ("loaned_to", ""), ("loaned_at", ""), ("loaned_by", "")):
                 u.setdefault(k, v)
     return {"items": items, "types": raw.get("types") or [dict(t) for t in DEFAULT_TYPES],
-            "orders": raw.get("orders", [])}
+            "orders": raw.get("orders", []), "loans": raw.get("loans", [])}
 
 def save_cache(data):
     _write_json(CACHE_FILE, data)
@@ -197,6 +203,7 @@ class Backend:
         self.user = user or getpass.getuser()
         self.types = [dict(t) for t in DEFAULT_TYPES]
         self.orders = []
+        self.loans = []
 
     # Subclasses implement these. Operations mutate the list returned by
     # fetch() first, then call the matching primitive to persist the change.
@@ -210,13 +217,16 @@ class Backend:
     def _insert_type(self, t): raise NotImplementedError
     def _insert_order(self, order): raise NotImplementedError
     def _update_orders(self, orders): raise NotImplementedError
+    def _insert_loan(self, loan): raise NotImplementedError
+    def _update_loans(self, loans): raise NotImplementedError
     def _log(self, action, name, change, qty_after, note=""): raise NotImplementedError
 
     def load(self):
         return self._result(self.fetch())
 
     def _result(self, items):
-        return {"items": items, "types": list(self.types), "orders": list(self.orders)}
+        return {"items": items, "types": list(self.types), "orders": list(self.orders),
+                "loans": list(self.loans)}
 
     def _stamp(self, obj):
         obj["updated_at"] = _now()
@@ -285,7 +295,7 @@ class Backend:
         self._log("add", name, f"+{item['qty']}", item["qty"], type_)
         return self._result(items)
 
-    def adjust(self, item_id, delta, note=""):
+    def adjust(self, item_id, delta, note="", action=None):
         items = self.fetch()
         it = self._find(items, item_id)
         if self._tracking(it) != "count":
@@ -294,7 +304,8 @@ class Backend:
             raise InventoryError(f'Only {it["qty"]} × "{it["name"]}" left.')
         it["qty"] += delta
         self._update(self._stamp(it))
-        self._log("check out" if delta < 0 else "restock", it["name"], f"{delta:+d}", it["qty"], note)
+        self._log(action or ("remove" if delta < 0 else "restock"), it["name"], f"{delta:+d}",
+                  it["qty"], note)
         return self._result(items)
 
     def edit_item(self, item_id, name, type_, order_link=None):
@@ -328,6 +339,11 @@ class Backend:
                 o["item"] = name
             if mine:
                 self._update_orders(mine)
+            lent = [ln for ln in self.loans if ln["item_id"] == it["id"]]
+            for ln in lent:
+                ln["item"] = name
+            if lent:
+                self._update_loans(lent)
         self._log("edit", name, "; ".join(diff), it["qty"])
         return self._result(items)
 
@@ -389,7 +405,7 @@ class Backend:
             self._log("edit unit", unit_label(it, u), "; ".join(diff), it["qty"])
         return self._result(items)
 
-    def remove_unit(self, item_id, unit_id):
+    def remove_unit(self, item_id, unit_id, note=""):
         items = self.fetch()
         it = self._find(items, item_id)
         u = self._find_unit(it, unit_id)
@@ -397,7 +413,7 @@ class Backend:
         self._recount(it)
         self._delete_units([u])
         self._update(self._stamp(it))
-        self._log("remove unit", unit_label(it, u), f"-{u['qty']}", it["qty"])
+        self._log("remove unit", unit_label(it, u), f"-{u['qty']}", it["qty"], note)
         return self._result(items)
 
     def loan_unit(self, item_id, unit_id, loaned_to):
@@ -427,7 +443,7 @@ class Backend:
                   it["qty"], note)
         return self._result(items)
 
-    def adjust_batch(self, item_id, unit_id, delta, note=""):
+    def adjust_batch(self, item_id, unit_id, delta, note="", action=None):
         items = self.fetch()
         it = self._find(items, item_id)
         u = self._find_unit(it, unit_id)
@@ -437,8 +453,65 @@ class Backend:
         self._recount(it)
         self._update_units(it, [self._stamp(u)])
         self._update(self._stamp(it))
-        self._log("check out" if delta < 0 else "restock", unit_label(it, u),
+        self._log(action or ("remove" if delta < 0 else "restock"), unit_label(it, u),
                   f"{delta:+d}", it["qty"], note)
+        return self._result(items)
+
+    # ── loans of counted items and batches ──
+
+    def loan_stock(self, item_id, qty, loaned_to, unit_id=None):
+        """Lend qty of a counted item (or of batch unit_id): stock goes down, a loan is recorded."""
+        items = self.fetch()
+        it = self._find(items, item_id)
+        batch = ""
+        if unit_id:
+            u = self._find_unit(it, unit_id)
+            if u["qty"] < qty:
+                raise InventoryError(f'Only {u["qty"]} left in {unit_label(it, u)}.')
+            u["qty"] -= qty
+            batch = f'{u["nickname"]} · {u["serial"]}' if u["nickname"] else u["serial"]
+            self._recount(it)
+            self._update_units(it, [self._stamp(u)])
+        else:
+            if it["qty"] < qty:
+                raise InventoryError(f'Only {it["qty"]} × "{it["name"]}" left.')
+            it["qty"] -= qty
+        self._update(self._stamp(it))
+        loan = {"id": str(uuid.uuid4()), "item_id": it["id"], "item": it["name"],
+                "unit_id": unit_id or "", "batch": batch, "qty": qty, "loaned_to": loaned_to,
+                "status": "loaned", "loaned_at": _now(), "loaned_by": self.user,
+                "returned_at": "", "returned_by": ""}
+        self.loans.append(loan)
+        self._insert_loan(loan)
+        self._log("loan", f'{it["name"]} ({batch})' if batch else it["name"], f"-{qty}",
+                  it["qty"], loaned_to)
+        return self._result(items)
+
+    def return_stock(self, loan_id, qty=None, note=""):
+        """Return all (or qty) of a loan; the stock goes back where it came from."""
+        items = self.fetch()
+        ln = next((x for x in self.loans if x["id"] == loan_id and x["status"] == "loaned"), None)
+        if ln is None:
+            raise InventoryError("That loan was already returned.")
+        qty = ln["qty"] if qty is None else min(qty, ln["qty"])
+        it = self._find(items, ln["item_id"])
+        if ln.get("unit_id"):
+            u = next((u for u in it["units"] if u["id"] == ln["unit_id"]), None)
+            if u is None:
+                raise InventoryError(f'The batch {ln["batch"]} no longer exists. Add it back under '
+                                     "Batches first, then return the loan.")
+            u["qty"] += qty
+            self._recount(it)
+            self._update_units(it, [self._stamp(u)])
+        else:
+            it["qty"] += qty
+        self._update(self._stamp(it))
+        ln["qty"] -= qty
+        if ln["qty"] == 0:
+            ln.update(status="returned", qty=qty, returned_at=_now(), returned_by=self.user)
+        self._update_loans([ln])
+        label = f'{it["name"]} ({ln["batch"]})' if ln.get("batch") else it["name"]
+        self._log("return", label, f"+{qty} from {ln['loaned_to']}", it["qty"], note)
         return self._result(items)
 
     # ── orders ──
@@ -507,7 +580,7 @@ class Backend:
         self._log("cancel order", o["item"], f'{o["qty"]} cancelled', "", o["note"])
         return self._result(items)
 
-    def upload(self, local_items, local_types=(), local_orders=()):
+    def upload(self, local_items, local_types=(), local_orders=(), local_loans=()):
         """Copy items and types (e.g. from local mode) in, skipping names that exist."""
         items = self.fetch()
         for t in local_types:
@@ -538,6 +611,11 @@ class Backend:
             if o["id"] not in known and o["item_id"] in ids:
                 self.orders.append(dict(o))
                 self._insert_order(o)
+        known = {ln["id"] for ln in self.loans}
+        for ln in local_loans:
+            if ln["id"] not in known and ln["item_id"] in ids:
+                self.loans.append(dict(ln))
+                self._insert_loan(ln)
         return self._result(items)
 
 
@@ -550,6 +628,7 @@ class LocalBackend(Backend):
         self._data = load_cache()
         self.types = self._data["types"]
         self.orders = self._data["orders"]
+        self.loans = self._data["loans"]
         return self._data["items"]
 
     def _save(self, *_):
@@ -557,7 +636,7 @@ class LocalBackend(Backend):
 
     _insert = _update = _delete = _save
     _insert_units = _update_units = _delete_units = _insert_type = _save
-    _insert_order = _update_orders = _save
+    _insert_order = _update_orders = _insert_loan = _update_loans = _save
 
     def _log(self, action, name, change, qty_after, note=""):
         new = not os.path.exists(LOCAL_LOG)
@@ -588,11 +667,12 @@ class SheetsBackend(Backend):
         self.units, self._unit_cols = self._tab("Units", UNIT_HEADERS)
         self.types_ws, self._type_cols = self._tab("Types", TYPE_HEADERS)
         self.orders_ws, self._order_cols = self._tab("Orders", ORDER_HEADERS)
+        self.loans_ws, self._loan_cols = self._tab("Loans", LOAN_HEADERS)
         self.log, self._log_cols = self._tab("Log", LOG_HEADERS)
         if len(self.types_ws.get_all_values()) <= 1:          # new sheet: add default types
             self.types_ws.append_rows([self._as_row(self._type_cols, t) for t in DEFAULT_TYPES],
                                       value_input_option="RAW", table_range="A1")
-        self._rows, self._unit_rows, self._order_rows = {}, {}, {}
+        self._rows, self._unit_rows, self._order_rows, self._loan_rows = {}, {}, {}, {}
 
     def _tab(self, title, headers):
         import gspread
@@ -636,9 +716,10 @@ class SheetsBackend(Backend):
 
     def fetch(self):
         from gspread.utils import rowcol_to_a1
-        inv_vals, unit_vals, type_vals, order_vals = (
+        inv_vals, unit_vals, type_vals, order_vals, loan_vals = (
             r.get("values", []) for r in self.book.values_batch_get(
-                [f"'{ws.title}'" for ws in (self.inv, self.units, self.types_ws, self.orders_ws)]
+                [f"'{ws.title}'" for ws in (self.inv, self.units, self.types_ws,
+                                                  self.orders_ws, self.loans_ws)]
             )["valueRanges"])
         c, uc = self._cols, self._unit_cols
         items, self._rows, self._unit_rows = [], {}, {}
@@ -723,12 +804,36 @@ class SheetsBackend(Backend):
                                     else "ordered"))
             self._order_rows[order_id] = r
 
+        lc, loan_fixes = self._loan_cols, []
+        self.loans, self._loan_rows = [], {}
+        for r, row in enumerate(loan_vals[1:], start=2):
+            cell = cells(row, lc)
+            it = by_id.get(cell["item_id"]) or by_name.get(cell["item"].lower())
+            if not (cell["item"] or it):
+                continue
+            loan_id = cell["id"]
+            if not loan_id or loan_id in self._loan_rows:
+                loan_id = str(uuid.uuid4())
+                loan_fixes.append({"range": rowcol_to_a1(r, lc["id"]), "values": [[loan_id]]})
+            if it and cell["item_id"] != it["id"]:
+                loan_fixes.append({"range": rowcol_to_a1(r, lc["item_id"]), "values": [[it["id"]]]})
+            if it and cell["item"] != it["name"]:
+                loan_fixes.append({"range": rowcol_to_a1(r, lc["item"]), "values": [[it["name"]]]})
+            status = cell["status"].lower() or "loaned"
+            self.loans.append(dict(cell, id=loan_id, item_id=it["id"] if it else cell["item_id"],
+                                   item=it["name"] if it else cell["item"],
+                                   qty=_to_int(cell["qty"]) or 1,
+                                   status="returned" if status == "returned" else "loaned"))
+            self._loan_rows[loan_id] = r
+
         if fixes:
             self.inv.batch_update(fixes, value_input_option="RAW")
         if unit_fixes:
             self.units.batch_update(unit_fixes, value_input_option="RAW")
         if order_fixes:
             self.orders_ws.batch_update(order_fixes, value_input_option="RAW")
+        if loan_fixes:
+            self.loans_ws.batch_update(loan_fixes, value_input_option="RAW")
         return items
 
     def _insert(self, items):
@@ -776,6 +881,18 @@ class SheetsBackend(Backend):
             [{"range": rowcol_to_a1(self._order_rows[o["id"]], self._order_cols[h]),
               "values": [[o.get(h, "")]]}
              for o in orders for h in ORDER_HEADERS[2:]],
+            value_input_option="RAW")
+
+    def _insert_loan(self, loan):
+        self.loans_ws.append_row(self._as_row(self._loan_cols, loan),
+                                 value_input_option="RAW", table_range="A1")
+
+    def _update_loans(self, loans):
+        from gspread.utils import rowcol_to_a1
+        self.loans_ws.batch_update(
+            [{"range": rowcol_to_a1(self._loan_rows[ln["id"]], self._loan_cols[h]),
+              "values": [[ln.get(h, "")]]}
+             for ln in loans for h in LOAN_HEADERS[2:]],
             value_input_option="RAW")
 
     def _insert_type(self, t):

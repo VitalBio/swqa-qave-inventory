@@ -28,7 +28,7 @@ from PyQt5.QtGui import QFont, QColor, QPalette, QKeySequence, QDesktopServices
 import inventory_store as store
 
 APP_TITLE   = "Qave Inventory"
-APP_VERSION = "1.0.5"         # bump this for each release, then push a matching tag (v1.0.5)
+APP_VERSION = "1.0.6"         # bump this for each release, then push a matching tag (v1.0.6)
 REFRESH_MS = 60_000          # pull changes from the sheet every minute
 REPO        = "shivthakar-vital/qave-inventory"
 INSTALL_CMD = f"curl -fsSL https://raw.githubusercontent.com/{REPO}/main/install.sh | bash"
@@ -864,13 +864,13 @@ class OrdersDialog(QDialog):
 NO_PLACE = "(no note)"
 
 class LoansDialog(QDialog):
-    """Every unit on loan, across all items: where it is, since when, and who loaned it."""
+    """Everything on loan, across all items: where it is, since when, and who loaned it."""
 
     def __init__(self, win):
         super().__init__(win)
         self.win = win
         self.setWindowTitle("On loan")
-        self.setMinimumSize(900, 460)
+        self.setMinimumSize(960, 460)
 
         title = QLabel("On loan")
         title.setStyleSheet("font-size:16px; font-weight:bold;")
@@ -878,18 +878,18 @@ class LoansDialog(QDialog):
         self.summary.setStyleSheet(f"color:{MUTED}; font-size:12px;")
         self.search = _search_box("Search items, serial numbers, places…", self.refresh)
         self.where = QComboBox()
-        self.where.setMinimumWidth(220)
+        self.where.setMinimumWidth(240)
         self.where.currentIndexChanged.connect(self.refresh)
         head = QHBoxLayout()
         head.addWidget(self.search, 1)
         head.addWidget(self.where)
 
-        self.table = QTableWidget(0, 5)
-        self.table.setHorizontalHeaderLabels(["Item", "Serial number", "Where", "Since", "Loaned by"])
+        self.table = QTableWidget(0, 6)
+        self.table.setHorizontalHeaderLabels(["Item", "Serial / batch", "Qty", "Where", "Since", "Loaned by"])
         hdr = self.table.horizontalHeader()
         hdr.setSectionResizeMode(0, QHeaderView.Stretch)
-        hdr.setSectionResizeMode(2, QHeaderView.Stretch)
-        for col, width in ((1, 150), (3, 130), (4, 130)):
+        hdr.setSectionResizeMode(3, QHeaderView.Stretch)
+        for col, width in ((1, 210), (2, 50), (4, 120), (5, 120)):
             hdr.setSectionResizeMode(col, QHeaderView.Fixed)
             self.table.setColumnWidth(col, width)
         self.table.verticalHeader().setVisible(False)
@@ -901,7 +901,7 @@ class LoansDialog(QDialog):
         self.table.setWordWrap(False)
         self.table.setFocusPolicy(Qt.NoFocus)
         self.table.setSortingEnabled(True)
-        self.table.sortByColumn(2, Qt.AscendingOrder)        # grouped by place
+        self.table.sortByColumn(3, Qt.AscendingOrder)        # grouped by place
         self.table.doubleClicked.connect(self._return)
 
         ret = QPushButton("↩ Return…")
@@ -924,48 +924,59 @@ class LoansDialog(QDialog):
         root.addLayout(btns)
         self.refresh()
 
-    def _loans(self):
-        return [(it, u) for it in self.win.items for u in it["units"] if u["status"] == "loaned"]
+    def _rows(self):
+        """One entry per loan: serial units that are loaned, plus open stock loans."""
+        names = {i["id"]: i["name"] for i in self.win.items}
+        rows = [dict(key=f'unit:{u["id"]}', item_id=it["id"], item=it["name"], what=u["serial"], qty=1,
+                     where=u.get("loaned_to") or NO_PLACE, since=u.get("loaned_at") or u.get("updated_at", ""),
+                     by=u.get("loaned_by") or u.get("updated_by", ""))
+                for it in self.win.items for u in it["units"] if u["status"] == "loaned"]
+        rows += [dict(key=f'loan:{ln["id"]}', item_id=ln["item_id"], item=names.get(ln["item_id"], ln["item"]),
+                      what=ln.get("batch", ""), qty=ln["qty"], where=ln.get("loaned_to") or NO_PLACE,
+                      since=ln.get("loaned_at", ""), by=ln.get("loaned_by", ""))
+                 for ln in self.win.loans if ln["status"] == "loaned"]
+        return rows
 
-    def _fill_places(self, loans):
-        counts = Counter(u.get("loaned_to") or NO_PLACE for _, u in loans)
+    def _fill_places(self, rows):
+        counts = Counter()
+        for row in rows:
+            counts[row["where"]] += row["qty"]
         current = self.where.currentData()
         self.where.blockSignals(True)
         self.where.clear()
-        self.where.addItem(f"All places ({len(loans)})", None)
+        self.where.addItem(f"All places ({sum(counts.values())})", None)
         for place, n in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0].lower())):
             self.where.addItem(f"{place} ({n})", place)
         self.where.setCurrentIndex(max(0, self.where.findData(current)))
         self.where.blockSignals(False)
 
     def refresh(self, *_):
-        loans = self._loans()
-        places = {u.get("loaned_to") or NO_PLACE for _, u in loans}
-        self.summary.setText(f"{len(loans)} unit(s) on loan in {len(places)} place(s)" if loans
-                             else "Nothing is on loan.")
-        self._fill_places(loans)
+        rows = self._rows()
+        total, places = sum(row["qty"] for row in rows), {row["where"] for row in rows}
+        self.summary.setText(f"{total} on loan in {len(places)} place(s)" if rows else "Nothing is on loan.")
+        self._fill_places(rows)
         where, query = self.where.currentData(), self.search.text().strip().lower()
-        shown = [(it, u) for it, u in loans
-                 if (where is None or (u.get("loaned_to") or NO_PLACE) == where)
-                 and (not query or any(query in (x or "").lower() for x in
-                                       (it["name"], u["serial"], u.get("loaned_to"), u.get("loaned_by"))))]
+        shown = [row for row in rows
+                 if (where is None or row["where"] == where)
+                 and (not query or any(query in (row[k] or "").lower() for k in ("item", "what", "where", "by")))]
         keep = _selected_row_id(self.table)
         _reset_rows(self.table, len(shown))
-        for r, (it, u) in enumerate(shown):
-            since = u.get("loaned_at") or u.get("updated_at", "")
-            item = SortItem(it["name"])
-            item.setData(Qt.UserRole, u["id"])
-            item.setData(Qt.UserRole + 1, it["id"])
+        for r, row in enumerate(shown):
+            item = SortItem(row["item"])
+            item.setData(Qt.UserRole, row["key"])
+            item.setData(Qt.UserRole + 1, row["item_id"])
             item.setFont(QFont("Helvetica", 13, QFont.Bold))
-            place = SortItem(u.get("loaned_to") or NO_PLACE)
+            qty = SortItem(str(row["qty"]), row["qty"])
+            qty.setTextAlignment(Qt.AlignCenter)
+            place = SortItem(row["where"])
             place.setForeground(QColor(UNIT_COLORS["loaned"]))
-            place.setToolTip(u.get("loaned_to", ""))
-            when = SortItem(_ago(since), since)
-            when.setToolTip(since)
+            place.setToolTip(row["where"])
+            when = SortItem(_ago(row["since"]), row["since"])
+            when.setToolTip(row["since"])
             when.setForeground(QColor(MUTED))
-            by = SortItem(u.get("loaned_by") or u.get("updated_by", ""))
+            by = SortItem(row["by"])
             by.setForeground(QColor(MUTED))
-            for c, cell in enumerate((item, SortItem(u["serial"]), place, when, by)):
+            for c, cell in enumerate((item, SortItem(row["what"]), qty, place, when, by)):
                 self.table.setItem(r, c, cell)
         self.table.setSortingEnabled(True)
         _reselect(self.table, keep)
@@ -974,86 +985,108 @@ class LoansDialog(QDialog):
         row = self.table.currentRow()
         cell = self.table.item(row, 0) if row >= 0 else None
         if cell is None:
-            QMessageBox.information(self, "No selection", "Select a unit first.")
+            QMessageBox.information(self, "No selection", "Select a loan first.")
             return
-        self.win._return_loan(cell.data(Qt.UserRole + 1), cell.data(Qt.UserRole), self)
+        kind, _, row_id = cell.data(Qt.UserRole).partition(":")
+        if kind == "unit":
+            self.win._return_loan(cell.data(Qt.UserRole + 1), row_id, self)
+        else:
+            self.win._return_stock_loan(row_id, self)
 
 
 # ── check out / return ────────────────────────────────────────────────────────
 
 class MoveDialog(QDialog):
-    """Check out, or restock / return, adapting to how the item is tracked.
+    """Check out, return, restock or remove stock, adapting to how the item is tracked.
 
-    serial: pick a serial number → note where it's going → marked "loaned"
-            (returning: pick a loaned unit → choose its condition)
-    batch:  pick a batch → quantity → optional note
-    count:  quantity → optional note
+    loan     serial: pick a unit · batch: pick a batch + qty · count: qty.  Where it's going is required.
+    return   serial: pick a loaned unit + its condition · batch/count: pick an open loan + qty.
+    restock  batch: pick a batch + qty · count: qty.  (Serial items add units under Serial numbers.)
+    remove   serial: pick a unit · batch: pick a batch + qty · count: qty.  Reason is optional.
     """
 
-    def __init__(self, parent, it, mode, out):
+    TITLES = {"loan": "Check out", "return": "Return", "restock": "Restock", "remove": "Remove"}
+    OK = {"loan": "Loan out", "return": "Return", "restock": "Restock", "remove": "Remove from inventory"}
+
+    def __init__(self, parent, it, mode, kind, loans=()):
         super().__init__(parent)
-        self.mode, self.out = mode, out
+        self.mode, self.kind = mode, kind
         self.unit = self.qty = self.status = None
+        self.setWindowTitle(f'{self.TITLES[kind]} — {it["name"]}')
+        choices = self.choices(it, mode, kind, loans)
         rows = []
 
         if mode == "serial":
-            self.setWindowTitle(f'{"Check out" if out else "Return"} — {it["name"]}')
             self.unit = QComboBox()
-            for u in sorted(self.choices(it, mode, out), key=lambda u: u["serial"].lower()):
-                label = (f'{u["serial"]}  ({u["status"]})' if out else
-                         f'{u["serial"]}  (at {u["loaned_to"] or "unknown"})')
-                self.unit.addItem(label, u["id"])
+            for u in sorted(choices, key=lambda u: _natural(u["serial"])):
+                where = f'at {u["loaned_to"] or "unknown"}' if u["status"] == "loaned" else u["status"]
+                self.unit.addItem(f'{u["serial"]}  ({where})', u["id"])
             rows.append(("Serial number", self.unit))
-            if not out:
+            if kind == "return":
                 self.status = QComboBox()
-                self.status.addItems([s for s in store.STATUSES if s != "loaned"])
+                self.status.addItems([st for st in store.STATUSES if st != "loaned"])
                 rows.append(("Condition", self.status))
         else:
-            self.setWindowTitle(f'{"Check out" if out else "Restock"} — {it["name"]}')
-            if mode == "batch":
+            limited = kind in ("loan", "remove", "return")
+            if kind == "return":
                 self.unit = QComboBox()
-                for u in sorted(self.choices(it, mode, out),
-                                key=lambda u: (u["nickname"].lower(), u["serial"].lower())):
-                    self.unit.addItem(f'{u["nickname"]} · {u["serial"]}  ({u["qty"]} left)', u["id"])
+                for ln in sorted(choices, key=lambda ln: ln.get("loaned_at", "")):
+                    what = f'{ln["batch"]} · ' if ln.get("batch") else ""
+                    self.unit.addItem(f'{ln["qty"]} × {what}at {ln["loaned_to"]}  '
+                                      f'(since {ln.get("loaned_at", "")[:10]})', ln["id"])
+                    self.unit.setItemData(self.unit.count() - 1, ln["qty"], Qt.UserRole + 1)
+                rows.append(("Loan", self.unit))
+            elif mode == "batch":
+                self.unit = QComboBox()
+                for u in sorted(choices, key=lambda u: (_natural(u["nickname"]), _natural(u["serial"]))):
+                    self.unit.addItem(f'{u["nickname"]} · {u["serial"]}  ({u["qty"]} in stock)', u["id"])
                     self.unit.setItemData(self.unit.count() - 1, u["qty"], Qt.UserRole + 1)
                 rows.append(("Batch", self.unit))
             self.qty = QSpinBox()
             self.qty.setRange(1, 999999)
             rows.append(("Quantity", self.qty))
-            if out:
+            if limited:
                 if self.unit:
                     self.unit.currentIndexChanged.connect(self._limit_qty)
                     self._limit_qty()
                 else:
-                    self.qty.setMaximum(it["qty"])
+                    self.qty.setMaximum(max(1, it["qty"]))
+            if kind == "return" and self.unit:
+                self.qty.setValue(self.qty.maximum())      # default: return the whole loan
 
         self.note = QLineEdit()
-        if out and mode == "serial":
-            self.note.setPlaceholderText("Required, e.g. Lab 3 — Priya, or Customer ACME")
+        if kind == "loan":
+            self.note.setPlaceholderText("Required, e.g. Instrument Lab — Radis, or Customer ACME")
             rows.append(("Where is it going?", self.note))
+        elif kind == "remove":
+            self.note.setPlaceholderText("Optional, e.g. used up, broken, sold")
+            rows.append(("Reason", self.note))
         else:
-            self.note.setPlaceholderText("Optional" + (", e.g. where it's going" if out else ""))
-            rows.append(("Where is it going?" if out else "Note", self.note))
+            self.note.setPlaceholderText("Optional")
+            rows.append(("Note", self.note))
 
-        ok = {("serial", True): "Loan out", ("serial", False): "Return"}.get(
-            (mode, out), "Check out" if out else "Restock")
-        _form_dialog(self, rows, ok)
-        self.setMinimumWidth(460)
+        _form_dialog(self, rows, self.OK[kind])
+        self.setMinimumWidth(480)
 
     @staticmethod
-    def choices(it, mode, out):
+    def choices(it, mode, kind, loans=()):
+        """What can be picked: units, batches, or open loans. Empty means nothing to do."""
         if mode == "serial":
-            return [u for u in it["units"]
-                    if (u["status"] in store.LOANABLE if out else u["status"] == "loaned")]
+            want = {"loan": lambda u: u["status"] in store.LOANABLE,
+                    "return": lambda u: u["status"] == "loaned",
+                    "remove": lambda u: u["status"] != "loaned"}.get(kind, lambda u: False)
+            return [u for u in it["units"] if want(u)]
+        if kind == "return":
+            return [ln for ln in loans if ln["item_id"] == it["id"] and ln["status"] == "loaned"]
         if mode == "batch":
-            return [u for u in it["units"] if u["qty"] > 0] if out else list(it["units"])
+            return list(it["units"]) if kind == "restock" else [u for u in it["units"] if u["qty"] > 0]
         return []
 
     def _limit_qty(self):
         self.qty.setMaximum(max(1, self.unit.currentData(Qt.UserRole + 1) or 1))
 
     def accept(self):
-        if self.mode == "serial" and self.out and not self.note.text().strip():
+        if self.kind == "loan" and not self.note.text().strip():
             QMessageBox.warning(self, "Where is it going?", "Please add a note of where it's going.")
             return
         super().accept()
@@ -1077,7 +1110,8 @@ class InventoryApp(QMainWindow):
 
         self.cfg = store.load_config()
         cached = store.load_cache()         # shown right away, refreshed once connected
-        self.items, self.types, self.orders = cached["items"], cached["types"], cached["orders"]
+        self.items, self.types = cached["items"], cached["types"]
+        self.orders, self.loans = cached["orders"], cached["loans"]
         self.backend = None
         self.last_sync = None
         self.pool = QThreadPool(self)
@@ -1200,14 +1234,15 @@ class InventoryApp(QMainWindow):
         filters.addWidget(self.count_lbl)
         root.addLayout(filters)
 
-        self.table = QTableWidget(0, 6)
-        self.table.setHorizontalHeaderLabels(["Item", "Type", "Qty", "Status", "Order", "Last change"])
+        self.table = QTableWidget(0, 7)
+        self.table.setHorizontalHeaderLabels(["Item", "Type", "In stock", "On loan", "Status", "Order",
+                                              "Last change"])
         hdr = self.table.horizontalHeader()
         hdr.setSectionResizeMode(0, QHeaderView.Stretch)
-        for col, width in ((1, 120), (2, 60), (4, 150), (5, 175)):
+        for col, width in ((1, 120), (2, 70), (3, 70), (5, 150), (6, 175)):
             hdr.setSectionResizeMode(col, QHeaderView.Fixed)
             self.table.setColumnWidth(col, width)
-        hdr.setSectionResizeMode(3, QHeaderView.ResizeToContents)
+        hdr.setSectionResizeMode(4, QHeaderView.ResizeToContents)
         hdr.setMinimumSectionSize(60)
         self.table.verticalHeader().setVisible(False)
         self.table.verticalHeader().setDefaultSectionSize(40)
@@ -1220,7 +1255,7 @@ class InventoryApp(QMainWindow):
         self.table.doubleClicked.connect(self._on_double_click)
         self.table.itemSelectionChanged.connect(self._update_buttons)
         self.table.setSortingEnabled(True)
-        self.table.sortByColumn(3, Qt.AscendingOrder)      # by status: most urgent first
+        self.table.sortByColumn(4, Qt.AscendingOrder)      # by status: most urgent first
         self._populate_type_filter()
         for key in (Qt.Key_Delete, Qt.Key_Backspace):
             QShortcut(QKeySequence(key), self.table, self._remove, context=Qt.WidgetShortcut)
@@ -1230,22 +1265,31 @@ class InventoryApp(QMainWindow):
         act_row = QHBoxLayout()
         act_row.setSpacing(8)
         self.btn_checkout = QPushButton("− Check out")
+        self.btn_return   = QPushButton("↩ Return")
         self.btn_restock  = QPushButton("+ Restock")
+        self.btn_take     = QPushButton("− Remove")
         self.btn_edit     = QPushButton("Edit…")
         self.btn_order    = QPushButton("🛒 Order…")
         self.btn_order.setToolTip("Record that more of this item was ordered")
         self.btn_order.clicked.connect(self._order)
         self.btn_units    = QPushButton("Serial numbers…")
-        self.btn_remove   = QPushButton("Remove")
+        self.btn_remove   = QPushButton("Delete item")
         self.btn_remove.setObjectName("removeBtn")
-        self.btn_checkout.setToolTip("Tip: double-click a counted item to check it out")
+        self.btn_remove.setToolTip("Delete this item and everything recorded under it")
+        self.btn_checkout.setToolTip("Lend it out: records where it's going and shows it under On loan")
+        self.btn_return.setToolTip("Check a loan back in")
+        self.btn_restock.setToolTip("Add stock")
+        self.btn_take.setToolTip("Take stock out of the inventory for good (used up, broken, …)")
+        self.btn_return.clicked.connect(self._return)
+        self.btn_take.clicked.connect(self._remove_stock)
         self.btn_edit.setToolTip("Change the item's name or type")
         self.btn_checkout.clicked.connect(self._checkout)
         self.btn_restock.clicked.connect(self._restock)
         self.btn_edit.clicked.connect(self._edit)
         self.btn_units.clicked.connect(self._open_units)
         self.btn_remove.clicked.connect(self._remove)
-        for b in (self.btn_checkout, self.btn_restock, self.btn_edit, self.btn_units, self.btn_order):
+        for b in (self.btn_checkout, self.btn_return, self.btn_restock, self.btn_take,
+                  self.btn_edit, self.btn_units, self.btn_order):
             act_row.addWidget(b)
         act_row.addStretch()
         act_row.addWidget(self.btn_remove)
@@ -1270,7 +1314,8 @@ class InventoryApp(QMainWindow):
         status_row.addWidget(version_lbl)
         root.addLayout(status_row)
 
-        self._edit_buttons = [self.add_btn, self.btn_checkout, self.btn_restock,
+        self._edit_buttons = [self.add_btn, self.btn_checkout, self.btn_return, self.btn_restock,
+                              self.btn_take,
                               self.btn_edit, self.btn_order, self.btn_remove, self.sync_btn]
         self._update_buttons()
 
@@ -1300,6 +1345,18 @@ class InventoryApp(QMainWindow):
             text = f'{text} · {n} batch{"es" if n != 1 else ""}' if n else "No batches yet"
         return text, color
 
+    def _open_loans_for(self, it):
+        return [ln for ln in self.loans if ln["item_id"] == it["id"] and ln["status"] == "loaned"]
+
+    def _on_loan(self, it):
+        return (sum(u["status"] == "loaned" for u in it["units"])
+                + sum(ln["qty"] for ln in self._open_loans_for(it)))
+
+    def _in_stock(self, it):
+        if self._mode(it) == "serial":
+            return sum(u["status"] != "loaned" for u in it["units"])
+        return it["qty"]
+
     def _open_orders_for(self, it):
         return [o for o in self.orders if o["item_id"] == it["id"] and o["status"] == "ordered"]
 
@@ -1317,7 +1374,6 @@ class InventoryApp(QMainWindow):
     def _update_buttons(self):
         it = self._selected_item(quiet=True)
         mode = self._mode(it) if it else "count"
-        self.btn_restock.setText("↩ Return" if mode == "serial" else "+ Restock")
         self.btn_units.setText("Batches…" if mode == "batch" else "Serial numbers…")
         self.btn_units.setEnabled(mode != "count")
         self.btn_units.setToolTip("" if mode != "count" else
@@ -1417,8 +1473,8 @@ class InventoryApp(QMainWindow):
                                   "the connection works.")
 
     def _on_first_fetch(self, data):
-        local, local_types, local_orders = ([i for i in self.items if i.get("name")],
-                                            list(self.types), list(self.orders))
+        local, local_types, local_orders, local_loans = (
+            [i for i in self.items if i.get("name")], list(self.types), list(self.orders), list(self.loans))
         if not data["items"] and local:
             reply = QMessageBox.question(
                 self, "Empty sheet",
@@ -1426,7 +1482,7 @@ class InventoryApp(QMainWindow):
                 "currently on this computer to the sheet?",
                 QMessageBox.Yes | QMessageBox.No)
             if reply == QMessageBox.Yes:
-                self._run(lambda: self.backend.upload(local, local_types, local_orders),
+                self._run(lambda: self.backend.upload(local, local_types, local_orders, local_loans),
                           lambda d: self._set_items(d, f"Uploaded {len(local)} item(s)."),
                           busy_msg="Uploading…")
                 return
@@ -1449,7 +1505,8 @@ class InventoryApp(QMainWindow):
                   busy_msg=None if quiet else "Syncing…")
 
     def _set_items(self, data, msg=None):
-        self.items, self.types, self.orders = data["items"], data["types"], data["orders"]
+        self.items, self.types = data["items"], data["types"]
+        self.orders, self.loans = data["orders"], data["loans"]
         store.save_cache(data)
         if self.backend and self.backend.kind == "sheets":
             self.last_sync = datetime.now()
@@ -1502,7 +1559,7 @@ class InventoryApp(QMainWindow):
         if show == "low":     return self._level(it) == 1
         if show == "out":     return self._level(it) == 0
         if show == "ordered": return bool(self._open_orders_for(it))
-        if show == "loaned":  return any(u["status"] == "loaned" for u in it["units"])
+        if show == "loaned":  return self._on_loan(it) > 0
         return True
 
     def _refresh_table(self, *_):
@@ -1531,6 +1588,11 @@ class InventoryApp(QMainWindow):
                              (f' ({u["loaned_to"]})' if u["status"] == "loaned" and u.get("loaned_to") else "")
                              for u in it["units"]]
                 name_item.setToolTip("\n".join(sorted(lines, key=str.lower)))
+            lent = self._open_loans_for(it)
+            if lent:
+                name_item.setToolTip("\n".join(filter(None, [name_item.toolTip(), "On loan:"] + [
+                    f'  {ln["qty"]} at {ln["loaned_to"]} (since {ln.get("loaned_at", "")[:10]})'
+                    for ln in lent])))
             if on_order:
                 name_item.setToolTip("\n".join(filter(None, [name_item.toolTip(), "On order:"] + [
                     f'  {o["qty"]} ({o["ordered_at"]})' + (f' — {o["note"]}' if o.get("note") else "")
@@ -1540,7 +1602,8 @@ class InventoryApp(QMainWindow):
             type_item.setFont(QFont("Helvetica", 12))
             type_item.setForeground(QColor("#666663"))
 
-            qty_item = SortItem(str(it["qty"]), it["qty"])
+            in_stock, on_loan = self._in_stock(it), self._on_loan(it)
+            qty_item = SortItem(str(in_stock), in_stock)
             qty_item.setTextAlignment(Qt.AlignCenter)
             qty_item.setFont(QFont("Helvetica", 13, QFont.Bold))
             qty_item.setForeground(QColor(color))
@@ -1561,21 +1624,26 @@ class InventoryApp(QMainWindow):
 
             link = it.get("order_link", "")
             order_item = SortItem("", (0 if link else 1, link.lower()))
-            for c, cell in enumerate((name_item, type_item, qty_item, status_item, order_item, change_item)):
+            loan_item = SortItem(str(on_loan) if on_loan else "", on_loan)
+            loan_item.setTextAlignment(Qt.AlignCenter)
+            loan_item.setFont(QFont("Helvetica", 13, QFont.Bold))
+            loan_item.setForeground(QColor(UNIT_COLORS["loaned"]))
+            cells = (name_item, type_item, qty_item, loan_item, status_item, order_item, change_item)
+            for c, cell in enumerate(cells):
                 self.table.setItem(r, c, cell)
             if link:
-                self.table.setCellWidget(r, 4, _link_label(link))
+                self.table.setCellWidget(r, 5, _link_label(link))
         self.table.setSortingEnabled(True)
         _reselect(self.table, keep)
 
         self.stat_labels["total"].setText(str(len(self.items)))
-        self.stat_labels["units"].setText(str(sum(i["qty"] for i in self.items)))
+        self.stat_labels["units"].setText(str(sum(self._in_stock(i) for i in self.items)))
         self.stat_labels["low"].setText(str(sum(1 for i in self.items if self._level(i) == 1)))
         self.stat_labels["out"].setText(str(sum(1 for i in self.items if self._level(i) == 0)))
         open_orders = [o for o in self.orders if o["status"] == "ordered"]
         self.stat_labels["ordered"].setText(str(len(open_orders)))
         self.orders_btn.setText(f"Orders ({len(open_orders)})" if open_orders else "Orders")
-        on_loan = sum(u["status"] == "loaned" for i in self.items for u in i["units"])
+        on_loan = sum(self._on_loan(i) for i in self.items)
         self.stat_labels["loaned"].setText(str(on_loan))
         self.loans_btn.setText(f"On loan ({on_loan})" if on_loan else "On loan")
 
@@ -1655,10 +1723,11 @@ class InventoryApp(QMainWindow):
         return next((u for u in it["units"] if u["id"] == unit_id), {})
 
     def _checkout(self):
+        """Check out = lend. Always asks where it's going; shows up under On loan."""
         it = self._selected_item()
         if not it: return
         mode, item_id, name = self._mode(it), it["id"], it["name"]
-        if mode != "count" and not MoveDialog.choices(it, mode, True):
+        if mode != "count" and not MoveDialog.choices(it, mode, "loan"):
             if not it["units"]:
                 what = "batches" if mode == "batch" else "serial numbers"
                 QMessageBox.information(self, "Nothing to check out",
@@ -1672,45 +1741,78 @@ class InventoryApp(QMainWindow):
         if mode == "count" and it["qty"] == 0:
             QMessageBox.information(self, "Out of stock", f'"{name}" has no stock left.')
             return
-        dlg = MoveDialog(self, it, mode, out=True)
+        dlg = MoveDialog(self, it, mode, "loan")
         if dlg.exec_() != QDialog.Accepted: return
         v = dlg.values()
-        unit = self._unit(it, v["unit_id"])
         if mode == "serial":
+            serial = self._unit(it, v["unit_id"]).get("serial")
             self._do(lambda: self.backend.loan_unit(item_id, v["unit_id"], v["note"]),
-                     f'{unit.get("serial")} loaned → {v["note"]}.')
-        elif mode == "batch":
-            self._do(lambda: self.backend.adjust_batch(item_id, v["unit_id"], -v["qty"], v["note"]),
-                     f'Checked out {v["qty"]}× {unit.get("nickname")} · {unit.get("serial")}.')
+                     f'{serial} loaned → {v["note"]}.')
         else:
-            self._do(lambda: self.backend.adjust(item_id, -v["qty"], v["note"]),
-                     lambda d: f'Checked out {v["qty"]}× {name} — {self._qty_of(d, item_id)} left.')
+            unit_id = v["unit_id"] if mode == "batch" else None
+            self._do(lambda: self.backend.loan_stock(item_id, v["qty"], v["note"], unit_id),
+                     f'Loaned {v["qty"]}× {name} → {v["note"]}.')
+
+    def _return(self):
+        it = self._selected_item()
+        if not it: return
+        mode = self._mode(it)
+        if mode == "serial":
+            if not MoveDialog.choices(it, mode, "return"):
+                QMessageBox.information(self, "Nothing on loan", f'No "{it["name"]}" units are on loan.')
+                return
+            return self._return_loan(it["id"], None)
+        loans = self._open_loans_for(it)
+        if not loans:
+            QMessageBox.information(self, "Nothing on loan", f'No "{it["name"]}" is on loan.')
+            return
+        self._return_stock_loan(loans[0]["id"])
 
     def _restock(self):
         it = self._selected_item()
         if not it: return
         mode, item_id, name = self._mode(it), it["id"], it["name"]
-        if mode == "serial" and not MoveDialog.choices(it, mode, False):
-            QMessageBox.information(self, "Nothing on loan",
-                                    f'No "{name}" units are on loan.\n\n'
-                                    "To add new units, use Serial numbers….")
-            return
+        if mode == "serial":
+            QMessageBox.information(self, "Add units", f'"{name}" is tracked by serial number.\n\n'
+                                    "Add the new units with their serial numbers.")
+            return self._open_units_for(item_id)
         if mode == "batch" and not it["units"]:
             QMessageBox.information(self, "No batches", f'"{name}" has no batches yet. Add one first.')
             return self._open_units_for(item_id)
-        dlg = MoveDialog(self, it, mode, out=False)
+        dlg = MoveDialog(self, it, mode, "restock")
         if dlg.exec_() != QDialog.Accepted: return
         v = dlg.values()
-        unit = self._unit(it, v["unit_id"])
-        if mode == "serial":
-            self._do(lambda: self.backend.return_unit(item_id, v["unit_id"], v["status"], v["note"]),
-                     f'{unit.get("serial")} returned ({v["status"]}).')
-        elif mode == "batch":
+        if mode == "batch":
+            unit = self._unit(it, v["unit_id"])
             self._do(lambda: self.backend.adjust_batch(item_id, v["unit_id"], v["qty"], v["note"]),
                      f'Restocked {unit.get("nickname")} · {unit.get("serial")} +{v["qty"]}.')
         else:
             self._do(lambda: self.backend.adjust(item_id, v["qty"], v["note"]),
-                     lambda d: f'Restocked "{name}" +{v["qty"]} → {self._qty_of(d, item_id)} total.')
+                     lambda d: f'Restocked "{name}" +{v["qty"]} → {self._qty_of(d, item_id)} in stock.')
+
+    def _remove_stock(self):
+        """Take stock out for good (used up, broken, sold). Not tracked as a loan."""
+        it = self._selected_item()
+        if not it: return
+        mode, item_id, name = self._mode(it), it["id"], it["name"]
+        if (mode != "count" and not MoveDialog.choices(it, mode, "remove")) or \
+                (mode == "count" and it["qty"] == 0):
+            QMessageBox.information(self, "Nothing to remove", f'No "{name}" in stock to remove.')
+            return
+        dlg = MoveDialog(self, it, mode, "remove")
+        if dlg.exec_() != QDialog.Accepted: return
+        v = dlg.values()
+        if mode == "serial":
+            serial = self._unit(it, v["unit_id"]).get("serial")
+            self._do(lambda: self.backend.remove_unit(item_id, v["unit_id"], v["note"]),
+                     f"Removed {serial} from inventory.")
+        elif mode == "batch":
+            self._do(lambda: self.backend.adjust_batch(item_id, v["unit_id"], -v["qty"], v["note"],
+                                                       action="remove"),
+                     f'Removed {v["qty"]}× {name} from inventory.')
+        else:
+            self._do(lambda: self.backend.adjust(item_id, -v["qty"], v["note"], action="remove"),
+                     lambda d: f'Removed {v["qty"]}× {name} — {self._qty_of(d, item_id)} left.')
 
     def _qty_of(self, data, item_id):
         return next((i["qty"] for i in data["items"] if i["id"] == item_id), 0)
@@ -1787,13 +1889,27 @@ class InventoryApp(QMainWindow):
         it = next((i for i in self.items if i["id"] == item_id), None)
         if it is None:
             return
-        dlg = MoveDialog(parent or self, it, "serial", out=False)
+        dlg = MoveDialog(parent or self, it, "serial", "return")
         dlg.unit.setCurrentIndex(max(0, dlg.unit.findData(unit_id)))
         if dlg.exec_() != QDialog.Accepted: return
         v = dlg.values()
         serial = self._unit(it, v["unit_id"]).get("serial")
         self._do(lambda: self.backend.return_unit(item_id, v["unit_id"], v["status"], v["note"]),
                  f'{serial} returned ({v["status"]}).')
+
+    def _return_stock_loan(self, loan_id, parent=None):
+        ln = next((x for x in self.loans if x["id"] == loan_id), None)
+        it = next((i for i in self.items if ln and i["id"] == ln["item_id"]), None)
+        if it is None:
+            QMessageBox.warning(parent or self, "Item not found",
+                                "That item is no longer in the inventory, so the loan can't be returned.")
+            return
+        dlg = MoveDialog(parent or self, it, self._mode(it), "return", self.loans)
+        dlg.unit.setCurrentIndex(max(0, dlg.unit.findData(loan_id)))
+        if dlg.exec_() != QDialog.Accepted: return
+        v, name = dlg.values(), it["name"]
+        self._do(lambda: self.backend.return_stock(v["unit_id"], v["qty"], v["note"]),
+                 f'Returned {v["qty"]}× {name}.')
 
     # ── updates ───────────────────────────────────────────────────────────────
 

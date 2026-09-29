@@ -16,8 +16,10 @@ so several people can use the app at once and anyone can view the data in the br
 - **Serial-numbered items** are loaned out unit by unit, with a note of where each one went.
   Each unit has a status: working, loaned, broken, in repairs, or dormant
 - **Batches** (e.g. discs): each has a nickname, serial number, and quantity
-- **On loan tracker**: see every loaned unit, where it is, since when, and who loaned it,
-  filtered by place (e.g. "Lab 3 (2)"), and return units from there
+- **Loans**: check out always means lending, with a note of where it's going. The **On
+  loan** page shows everything out (serial units, counted items, and disc batches), where
+  it is, since when, and who loaned it, filtered by place (e.g. "Lab 3 (2)"). Return from
+  there. **− Remove** takes stock out for good instead
 - **Orders**: record what's been ordered (quantity, where to order it, and a note), see
   everything on order, and mark orders received to add the stock automatically. Each item's
   order link is shown on the main page, one click away
@@ -86,7 +88,7 @@ share the sheet with. This is a one-time setup, about 10 minutes.
 7. **Configure the app.** In the app, click **⚙ Settings**, paste the sheet link, click
    **Choose key file…**, pick the JSON file, then click **Save**.
 
-The app creates **Inventory**, **Units**, **Types**, **Orders**, and **Log** tabs. If you were already using the
+The app creates **Inventory**, **Units**, **Types**, **Orders**, **Loans**, and **Log** tabs. If you were already using the
 app locally and the sheet is empty, it offers to upload your existing items.
 
 Each teammate installs the app and repeats step 7 with the same link and key file.
@@ -114,13 +116,21 @@ item and click **Serial numbers…** or **Batches…** to add, edit, or remove t
 serial number, you can also change the status straight from the dropdown. To change an
 item's name or type, use **Edit…**.
 
-### Checking out and returning
+### Checking out, returning, restocking, and removing
 
-| Type | − Check out | + Restock / ↩ Return |
-|------|-------------|----------------------|
-| Serial number | Pick the serial number, note where it's going. It's marked **loaned** | Pick a loaned unit and set its condition (working, broken, …) |
-| Batches | Pick the batch, choose how many, add an optional note | Pick the batch and choose how many |
-| Count | Choose how many, add an optional note | Choose how many |
+**Check out means lending.** It always asks where the item is going, and everything checked
+out appears on the **On loan** page until it's returned. The main list shows **In stock**
+(on the shelf) and **On loan** side by side.
+
+| | Serial number | Batches (discs) | Count |
+|---|---|---|---|
+| **− Check out** | Pick the unit and where it's going. It's marked **loaned** | Pick the batch, how many, and where they're going | How many, and where they're going |
+| **↩ Return** | Pick the loaned unit and set its condition (working, broken, …) | Pick the loan and how many came back | Pick the loan and how many came back |
+| **+ Restock** | Add the new units under Serial numbers | Pick the batch and how many | How many |
+| **− Remove** | Pick the unit. It's deleted from the inventory | Pick the batch and how many | How many |
+
+**− Remove** is for stock that's gone for good (used up, broken, sold): it asks for an
+optional reason and isn't tracked afterwards. **Delete item** removes an entire item.
 
 Every movement, with its note, is recorded in the **Log** tab.
 
@@ -159,6 +169,14 @@ orders. Click **Orders** (top right) to see them all. From there you can:
 |----|---------|------|----------|--------|-----|--------|-------|-----------|-----------|-----------|------------|------------|
 
 **Types** tab: `name` and `tracking` (`serial`, `batch`, or `count`)
+
+**Loans** tab: one row per loan of a counted item or batch (serial units are marked
+`loaned` on the Units tab instead)
+
+| id | item_id | item | unit_id | batch | qty | loaned_to | status | loaned_at | loaned_by | returned_at | returned_by |
+|----|---------|------|---------|-------|-----|-----------|--------|-----------|-----------|-------------|-------------|
+
+`status` is `loaned` or `returned`.
 
 **Orders** tab: one row per order
 
