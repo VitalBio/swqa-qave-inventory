@@ -3,6 +3,17 @@
 What changed in each version of Qave Inventory. The release build copies the section
 for its version onto the GitHub release, so add a section here before tagging.
 
+## v2.1.0
+
+Updates now come to you.
+
+### Automatic updates
+- **The app tells you when a new version is out.** Within an hour of a release, a window pops up with what's new and two choices: **Update now** or **Ask me later**.
+- **Update now** closes the app, installs the new version and reopens it by itself in about a minute. Any change still being saved to the sheet finishes first.
+- **Ask me later** hides it for 4 hours. The **⬆ Update** button stays in the sidebar if you change your mind sooner.
+- The pop-up waits until you've closed any window you're working in, so it never interrupts an edit.
+- **What's new:** the first time a new version opens, it shows what changed.
+
 ## v2.0.0
 
 A complete redesign of Qave Inventory: a clearer layout, a dashboard, and everything about an item in one place.

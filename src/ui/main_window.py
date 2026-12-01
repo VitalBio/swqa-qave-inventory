@@ -4,7 +4,7 @@ connecting, syncing, and the actions (check out, return, restock, remove, order,
 Pages and dialogs call back into this window; it re-draws every page after each change.
 """
 
-import subprocess, sys
+import subprocess, sys, time
 from datetime import datetime
 
 from PyQt5.QtWidgets import (
@@ -18,6 +18,7 @@ from ui.common import _Task, _open_link, _unit_summary, _version_tuple
 from ui.dialogs import (ItemDialog, MoveDialog, NewItemDialog, NewTypeDialog, OrderDialog,
                         ReceiveDialog, UnitsDialog)
 from ui.theme import AMBER, GREEN, MUTED, RED
+from ui.updates import SNOOZE_HOURS, UpdateDialog, changelog_since, fetch_update
 from ui.widgets import Sidebar
 from ui.overview_page import OverviewPage
 from ui.stock_page import StockPage
@@ -66,7 +67,9 @@ class MainWindow(QMainWindow):
         self.workspace = "This computer"
         self.conn_state, self.conn_detail = "connecting", ""
         self.last_sync = None
-        self.latest = None
+        self.latest, self.latest_notes = None, ""
+        self._snooze = (None, 0)                       # (tag, until) after "Ask me later"
+        self._offering = False
         self.pool = QThreadPool(self)
         self.pool.setMaxThreadCount(1)                 # one at a time, in the order asked
         self.net_pool = QThreadPool(self)              # update checks, off the sheet queue
@@ -88,6 +91,7 @@ class MainWindow(QMainWindow):
         self.update_timer.start(3600 * 1000)
         QTimer.singleShot(0, self._connect)
         QTimer.singleShot(1500, self._check_for_update)
+        QTimer.singleShot(600, self._whats_new)
 
     def _build_ui(self):
         central = QWidget()
@@ -630,34 +634,20 @@ class MainWindow(QMainWindow):
     # ── updates ───────────────────────────────────────────────────────────────
 
     def _check_for_update(self, manual=False):
-        """Look for a newer release on GitHub: at launch, every hour, and on demand."""
-        def latest():
-            import requests          # bundles its own certificates, unlike urllib in the built app
-            try:
-                r = requests.get(f"https://api.github.com/repos/{REPO}/releases/latest",
-                                 headers={"Accept": "application/vnd.github+json"}, timeout=8)
-                r.raise_for_status()
-                return r.json()["tag_name"]
-            except Exception:
-                # GitHub's API allows 60 checks an hour per network; the release page has
-                # no such limit, and redirects to …/releases/tag/vX.Y.Z
-                r = requests.head(f"https://github.com/{REPO}/releases/latest",
-                                  allow_redirects=True, timeout=8)
-                r.raise_for_status()
-                tag = r.url.rstrip("/").rsplit("/", 1)[-1]
-                if not _version_tuple(tag):
-                    raise RuntimeError("no release found")
-                return tag
+        """Look for a newer release on GitHub: at launch, every hour, and on demand.
+        A new release pops up on its own (unless snoozed with "Ask me later")."""
+        task = _Task(fetch_update)
 
-        task = _Task(latest)
-
-        def got(tag):
+        def got(result):
             self._net_tasks.discard(task)
+            tag, notes = result
             if _version_tuple(tag) > _version_tuple(APP_VERSION):
-                self.latest = tag
+                self.latest, self.latest_notes = tag, notes
                 self.sidebar.show_update(tag)
                 if manual:
                     self._install_update()
+                elif not (self._snooze[0] == tag and time.time() < self._snooze[1]):
+                    self._offer_update()
             elif manual:
                 QMessageBox.information(self, "No updates", f"You have the latest version (v{APP_VERSION}).")
 
@@ -676,21 +666,50 @@ class MainWindow(QMainWindow):
         self._net_tasks.add(task)
         self.net_pool.start(task)
 
+    def _offer_update(self):
+        """Pop the update up, but not over another window the user is busy in."""
+        if self._offering:
+            return
+        if QApplication.activeModalWidget() or QApplication.activePopupWidget():
+            QTimer.singleShot(30_000, self._offer_update)
+            return
+        self._install_update()
+
     def _install_update(self):
+        if not self.latest or self._offering:
+            return
+        self._offering = True
+        try:
+            dlg = UpdateDialog(self, self.latest_notes, self.latest)
+            if dlg.exec_() != UpdateDialog.Accepted:
+                self._snooze = (self.latest, time.time() + SNOOZE_HOURS * 3600)
+                return
+        finally:
+            self._offering = False
         if not (getattr(sys, "frozen", False) and sys.platform == "darwin"):
-            _open_link(f"https://github.com/{REPO}/releases/latest")
+            _open_link(f"https://github.com/{REPO}/releases/latest")      # running from source
             return
-        reply = QMessageBox.question(
-            self, "Update Qave Inventory",
-            f"Install {self.latest} now?\n\nThe app will close, update, and reopen by itself "
-            "in about a minute. Your settings and the inventory data aren't affected.",
-            QMessageBox.Yes | QMessageBox.No, QMessageBox.Yes)
-        if reply != QMessageBox.Yes:
-            return
+        self._set_status("Updating… the app will reopen by itself.")
+        self.pool.waitForDone(10_000)          # let an in-flight save finish first
         subprocess.Popen(["/bin/bash", "-c", INSTALL_CMD], start_new_session=True,
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        self._set_status("Updating… the app will reopen by itself.")
         QTimer.singleShot(800, QApplication.quit)
+
+    def _whats_new(self):
+        """The first time a new version opens, show what changed since the last one used."""
+        seen = self.cfg.get("seen_version")
+        if seen == APP_VERSION:
+            return
+        if seen:
+            notes = changelog_since(seen)
+        elif self.cfg.get("sheet_url"):        # updated from a version that didn't record this
+            notes = changelog_since(None)
+        else:                                  # a brand-new install
+            notes = ""
+        self.cfg["seen_version"] = APP_VERSION
+        store.save_config(self.cfg)
+        if notes:
+            UpdateDialog(self, notes).exec_()
 
     def closeEvent(self, event):
         self.pool.waitForDone(5000)     # let an in-flight save finish

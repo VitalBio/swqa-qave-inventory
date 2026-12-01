@@ -13,6 +13,7 @@ cd "$(dirname "$0")/.."                 # the repo root
     --icon "$PWD/assets/icon.icns" \
     --osx-bundle-identifier com.vitalbio.qave-inventory \
     --add-data "$PWD/assets/icon.png:assets" \
+    --add-data "$PWD/CHANGELOG.md:." \
     --paths src \
     --specpath build \
     src/qave_inventory.py
