@@ -10,7 +10,7 @@ look for **Chip: Apple M…**.
 2. Copy this line, paste it into Terminal, and press **Return**:
 
    ```bash
-   curl -fsSL https://raw.githubusercontent.com/shivthakar-vital/qave-inventory/main/install.sh | bash
+   curl -fsSL https://raw.githubusercontent.com/VitalBio/swqa-qave-inventory/main/install.sh | bash
    ```
 
 3. When it says **✓ Installed**, Qave Inventory opens automatically. You can close Terminal.
@@ -48,7 +48,7 @@ The inventory loads, and the bottom-right corner shows **● Google Sheets · sy
 <details>
 <summary><b>Download it instead of using Terminal</b></summary>
 
-1. Go to the [latest release](https://github.com/shivthakar-vital/qave-inventory/releases/latest)
+1. Go to the [latest release](https://github.com/VitalBio/swqa-qave-inventory/releases/latest)
    and download **Qave-Inventory-mac.zip**.
 2. Double-click the zip, then drag **Qave Inventory** into your **Applications** folder.
 3. Open it. macOS warns that it *"can't be opened"* or that *Apple could not verify it*,

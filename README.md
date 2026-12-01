@@ -41,7 +41,7 @@ How items are tracked:
 **On any Apple Silicon Mac**, paste this into Terminal:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/shivthakar-vital/qave-inventory/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/VitalBio/swqa-qave-inventory/main/install.sh | bash
 ```
 
 See **[INSTALL.md](INSTALL.md)** for step-by-step instructions to share with coworkers,

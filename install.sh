@@ -1,10 +1,10 @@
 #!/bin/bash
 # Installs or updates Qave Inventory on this Mac. Run in Terminal:
-#   curl -fsSL https://raw.githubusercontent.com/shivthakar-vital/qave-inventory/main/install.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/VitalBio/swqa-qave-inventory/main/install.sh | bash
 set -euo pipefail
 
 APP="Qave Inventory.app"
-URL="${QAVE_ZIP_URL:-https://github.com/shivthakar-vital/qave-inventory/releases/latest/download/Qave-Inventory-mac.zip}"
+URL="${QAVE_ZIP_URL:-https://github.com/VitalBio/swqa-qave-inventory/releases/latest/download/Qave-Inventory-mac.zip}"
 DEST="${QAVE_INSTALL_DIR:-/Applications}"
 
 if [ "$(sysctl -n hw.optional.arm64 2>/dev/null || echo 0)" != "1" ]; then

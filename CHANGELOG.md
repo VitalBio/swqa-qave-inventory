@@ -24,7 +24,7 @@ A complete redesign of Qave Inventory: a clearer layout, a dashboard, and everyt
 
 ### How to update
 - **On 1.0.5 or later:** click **⬆ Update** in the app.
-- **Older versions, or a new install:** follow [INSTALL.md](https://github.com/shivthakar-vital/qave-inventory/blob/main/INSTALL.md).
+- **Older versions, or a new install:** follow [INSTALL.md](https://github.com/VitalBio/swqa-qave-inventory/blob/main/INSTALL.md).
 
 The sheet gets new `part_number` and `alert_at` columns. They're added automatically the first time 2.0.0 connects, so there's nothing to set up.
 
