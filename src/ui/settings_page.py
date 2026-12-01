@@ -14,7 +14,7 @@ from ui.common import Card, SortItem, _hint, _open_link, _reset_rows, _small_lab
 from ui.theme import GREEN, MUTED
 from ui.widgets import PageHeader
 
-TRACKING_SHORT = {"serial": "Serial number per unit", "batch": "Batches", "count": "Count only"}
+TRACKING_SHORT = {"serial": "Serial number per unit", "count": "Count only"}
 
 
 class SettingsPage(QWidget):
@@ -64,7 +64,7 @@ class SettingsPage(QWidget):
         pf.addRow("Your name", self.user)
         pf.addRow("", _hint("Shown next to every change you make."))
         pf.addRow("Low-stock alert at", self.low)
-        pf.addRow("", _hint("Counted items and batches at or below this quantity show as Low."))
+        pf.addRow("", _hint("Counted items at or below this quantity show as Low."))
         prefs.body.addLayout(pf)
 
         # types

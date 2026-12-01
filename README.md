@@ -16,7 +16,7 @@ The app has a sidebar with six pages:
 - **Stock**: every item with filters (All, Low, Out of stock, Needs repair, On loan,
   On order) and a type filter. Click an item to open its **detail panel**, the one place
   for its actions (check out, return, restock, remove, order, edit), its serial numbers or
-  batches, open loans, order link, and recent history
+  open loans, part number, order link, and recent history
 - **Loans**: everything checked out, grouped by place, with how long it's been out
 - **Orders**: open, received and cancelled orders, with links to reorder
 - **Activity**: the full change log, searchable and filterable
@@ -26,7 +26,7 @@ The app has a sidebar with six pages:
 How items are tracked:
 
 - **Item types** (Test Bench, TBox, Instruments, Cables, Disc, …) decide whether an item is
-  tracked by **serial number**, in **batches**, or by **count**
+  tracked by **serial number** or by **count**. Any item can have a **part number**
 - **Check out always means lending**, with a note of where it's going. Everything out shows
   on the Loans page until it's returned. **− Remove** takes stock out for good instead
 - **Orders** record the quantity, where to order from, and a note. Marking one received adds
@@ -98,22 +98,26 @@ Each teammate installs the app and repeats step 7 with the same link and key fil
 
 ## Types and tracking
 
-Every item has a **Type**, and each type is tracked one of three ways:
+Every item has a **Type**, and each type is tracked one of two ways:
 
 | Tracking | Default types | How it works |
 |----------|---------------|--------------|
 | Serial number per unit | Test Bench, TBox, Instruments | Each unit has its own serial number (e.g. `HT-12005`) and status |
-| Batches | Disc | Each batch has a nickname, serial number, and quantity (e.g. `IM3.3 · 1000233-01 A · 10`) |
-| Count only | Cables | Just a quantity |
+| Count only | Cables, Disc | Just a quantity |
+
+Each disc lot is its own item, named after its family and nickname (e.g. **CC Discs · IM3.3**),
+with the lot's serial number as its **part number** (e.g. `1001033-01E`). Part numbers show
+under the item's name and work in search. (Before v2.0, discs were "batches" inside one
+item; the app converts those into their own items automatically.)
 
 To add a type, pick **+ New type…** at the bottom of any Type dropdown (or **Settings →
 Item types**), then name it and choose how it's tracked. It's saved to the sheet's **Types** tab, so everyone gets it. To
 rename or delete a type, edit the Types tab directly.
 
-For serial and batch items, the quantity comes from the units or batches. Select the item
-on the Stock page and click **Serial numbers…** or **Batches…** in its panel (or double-click
-it) to add, edit, or remove them. On a serial number, you can also change the status straight
-from the dropdown. To change an item's name, type, or order link, click **Edit** in its panel.
+For serial items, the quantity is the number of units. Select the item on the Stock page and
+click **Serial numbers…** in its panel (or double-click it) to add, edit, or remove them. You
+can also change a unit's status straight from its dropdown. To change an item's name, type,
+part number, or order link, click **Edit** in its panel.
 
 ### Checking out, returning, restocking, and removing
 
@@ -121,12 +125,12 @@ from the dropdown. To change an item's name, type, or order link, click **Edit**
 out appears on the **Loans** page until it's returned. The Stock page shows **In stock**
 (on the shelf) and **On loan** side by side. All of these actions are in the item's panel.
 
-| | Serial number | Batches (discs) | Count |
-|---|---|---|---|
-| **− Check out** | Pick the unit and where it's going. It's marked **loaned** | Pick the batch, how many, and where they're going | How many, and where they're going |
-| **↩ Return** | Pick the loaned unit and set its condition (working, broken, …) | Pick the loan and how many came back | Pick the loan and how many came back |
-| **+ Restock** | Add the new units under Serial numbers | Pick the batch and how many | How many |
-| **− Remove** | Pick the unit. It's deleted from the inventory | Pick the batch and how many | How many |
+| | Serial number | Count |
+|---|---|---|
+| **− Check out** | Pick the unit and where it's going. It's marked **loaned** | How many, and where they're going |
+| **↩ Return** | Pick the loaned unit and set its condition (working, broken, …) | Pick the loan and how many came back |
+| **+ Restock** | Add the new units under Serial numbers | How many |
+| **− Remove** | Pick the unit. It's deleted from the inventory | How many |
 
 **− Remove** is for stock that's gone for good (used up, broken, sold): it asks for an
 optional reason and isn't tracked afterwards. **Delete item** removes an entire item.
@@ -136,7 +140,7 @@ Every movement, with its note, is recorded in the **Log** tab.
 ### Loans
 
 The **Loans** page lists everything checked out across all items: the item, serial number or
-batch, how many, where it is, since when, and who loaned it. Click a place on the left (e.g.
+how many, where it is, since when, and who loaned it. Click a place on the left (e.g.
 "Lab 3 — Priya  2") or search to narrow it down, and **↩ Return…** to check it back in.
 Loans out for more than 30 days are flagged, and also show under **Needs attention**.
 
@@ -150,8 +154,7 @@ The Stock page shows how many of each item are on order, and the **Orders** page
 all. From there you can:
 
 - **✓ Mark received…** to enter how many arrived. Counted items get that many added.
-  Discs are added to a batch you pick, or to a new batch. Serial-numbered items open the
-  Serial numbers window so you can add the new units.
+  Serial-numbered items open the Serial numbers window so you can add the new units.
 - **Open link** to reorder.
 - **Cancel order** if it isn't coming.
 
@@ -159,17 +162,17 @@ all. From there you can:
 
 **Inventory** tab: one row per item
 
-| id | name | type | qty | order_link | updated_at | updated_by |
-|----|------|------|-----|------------|------------|------------|
+| id | name | type | part_number | qty | order_link | updated_at | updated_by |
+|----|------|------|-------------|-----|------------|------------|------------|
 
-**Units** tab: one row per serial-numbered unit or batch
+**Units** tab: one row per serial-numbered unit (`nickname` and `qty` are left over from batches)
 
 | id | item_id | item | nickname | serial | qty | status | notes | loaned_to | loaned_at | loaned_by | updated_at | updated_by |
 |----|---------|------|----------|--------|-----|--------|-------|-----------|-----------|-----------|------------|------------|
 
-**Types** tab: `name` and `tracking` (`serial`, `batch`, or `count`)
+**Types** tab: `name` and `tracking` (`serial` or `count`)
 
-**Loans** tab: one row per loan of a counted item or batch (serial units are marked
+**Loans** tab: one row per loan of a counted item (serial units are marked
 `loaned` on the Units tab instead)
 
 | id | item_id | item | unit_id | batch | qty | loaned_to | status | loaned_at | loaned_by | returned_at | returned_by |
@@ -187,8 +190,7 @@ all. From there you can:
 You can edit the sheet by hand, and you never need to fill in the `id` columns:
 
 - **Add an item:** a row with just a `name` (plus `type` and `qty`) works.
-- **Add a unit or batch:** on the Units tab, `item` (the item's name) and `serial` are
-  enough (plus `nickname` and `qty` for batches).
+- **Add a unit:** on the Units tab, `item` (the item's name) and `serial` are enough.
 - **Add an order:** on the Orders tab, `item` and `qty` are enough (plus `link` and `note`).
 - **Rename an item:** just change its `name`. Its units and orders stay linked through `item_id`.
 
@@ -212,7 +214,7 @@ can't be committed by accident.
 | `src/data/store.py` | Data layer: local JSON and Google Sheets backends, change log |
 | `src/ui/main_window.py` | The window: sidebar, pages, syncing, and every action |
 | `src/ui/*_page.py` | The Overview, Stock, Loans, Orders, Activity, and Settings pages |
-| `src/ui/dialogs.py` | Check out / return / restock / remove, orders, items, serial numbers, batches |
+| `src/ui/dialogs.py` | Check out / return / restock / remove, orders, items, serial numbers |
 | `src/ui/widgets.py`, `common.py`, `theme.py` | Sidebar, KPI cards, chart, pills, tables, colours |
 | `scripts/build_mac.sh` / `build_windows.bat` | Build the standalone app with PyInstaller |
 | `install.sh` | One-line installer that downloads the latest release |

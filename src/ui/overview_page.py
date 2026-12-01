@@ -91,7 +91,7 @@ class OverviewPage(QWidget):
 
         search = QLineEdit()
         search.setObjectName("search")
-        search.setPlaceholderText("🔍  Search items, serial numbers, nicknames…")
+        search.setPlaceholderText("🔍  Search items, part and serial numbers…")
         search.textEdited.connect(lambda t: t.strip() and (win.search_stock(t), search.clear()))
         new = QPushButton("+  New item")
         new.setObjectName("primary")
@@ -142,7 +142,7 @@ class OverviewPage(QWidget):
         see_stock.clicked.connect(lambda: self._to_stock("all"))
         self.stock_card = Card("Stock by status", "Most urgent first", [see_stock], margins=(18, 16, 18, 8))
         self.table = make_table(["Item", "In stock", "On loan", "On order", "Status"],
-                                widths={1: 80, 2: 80, 3: 84, 4: 150}, stretch=(0,), sort_col=4, row_height=52)
+                                widths={1: 84, 2: 78, 3: 86, 4: 156}, stretch=(0,), sort_col=4, row_height=52)
         self.table.cellDoubleClicked.connect(self._open_row)
         self.stock_card.body.addWidget(self.table, 1)
 
@@ -250,7 +250,8 @@ class OverviewPage(QWidget):
                 if 1 <= c <= 3:
                     cell.setTextAlignment(Qt.AlignCenter)
                 self.table.setItem(r, c, cell)
-            self.table.setCellWidget(r, 0, item_cell(it["name"], it.get("type") or "No type"))
+            self.table.setCellWidget(r, 0, item_cell(it["name"], " · ".join(
+                filter(None, [it.get("type") or "No type", it.get("part_number", "")]))))
             self.table.setCellWidget(r, 4, pill_cell(f"● {label}", LEVEL_PILL[level]))
             self.table.cellWidget(r, 4).setToolTip(detail)
         self.table.setSortingEnabled(True)

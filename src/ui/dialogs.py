@@ -1,19 +1,19 @@
 """
-The app's dialogs: item types, editing an item, serial numbers and batches,
+The app's dialogs: item types, adding and editing an item, serial numbers,
 check out / return / restock / remove, and orders.
 """
 
 from PyQt5.QtWidgets import (
-    QCheckBox, QComboBox, QDialog, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMessageBox,
-    QPushButton, QSpinBox, QTableWidget, QVBoxLayout)
+    QCheckBox, QComboBox, QDialog, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPushButton,
+    QSpinBox, QVBoxLayout)
 from PyQt5.QtCore import Qt
 from PyQt5.QtGui import QColor, QFont
 
 from data import store
 from ui.common import (
     SortItem, STATUS_RANK, _ago, _filter_combo, _form_dialog, _hint, _natural,
-    _reselect, _reset_rows, _search_box, _selected_row_id, _unit_summary)
-from ui.theme import INK, MUTED, RED, UNIT_COLORS
+    _reselect, _reset_rows, _search_box, _selected_row_id, _unit_summary, make_table)
+from ui.theme import INK, MUTED, UNIT_COLORS
 
 
 # ── item types ────────────────────────────────────────────────────────────────
@@ -37,9 +37,7 @@ class NewTypeDialog(QDialog):
             ("Tracking", self.tracking),
             ("", _hint("Serial number per unit: each unit has its own serial number and status, "
                        "and is loaned out when checked out (e.g. test benches).\n"
-                       "Batches: groups of identical parts, each with a nickname, serial number "
-                       "and quantity (e.g. discs).\n"
-                       "Count only: just a quantity (e.g. cables).")),
+                       "Count only: just a quantity (e.g. cables, discs).")),
         ], "Add type")
 
     def accept(self):
@@ -88,17 +86,20 @@ class TypeCombo(QComboBox):
 
 
 class ItemDialog(QDialog):
-    """Edit an item's name and type."""
+    """Edit an item's name, type, part number and order link."""
 
     def __init__(self, win, it):
         super().__init__(win)
         self.setWindowTitle(f'Edit — {it["name"]}')
-        self.setMinimumWidth(420)
+        self.setMinimumWidth(460)
         self.name = QLineEdit(it["name"])
         self.type = TypeCombo(win, it.get("type", ""))
+        self.part = QLineEdit(it.get("part_number", ""))
+        self.part.setPlaceholderText("Optional, e.g. 1001033-01E")
         self.link = QLineEdit(it.get("order_link", ""))
         self.link.setPlaceholderText("Optional: where to order more")
-        _form_dialog(self, [("Name", self.name), ("Type", self.type), ("Order link", self.link)], "Save")
+        _form_dialog(self, [("Name", self.name), ("Type", self.type), ("Part number", self.part),
+                            ("Order link", self.link)], "Save")
 
     def accept(self):
         if not self.name.text().strip():
@@ -107,38 +108,38 @@ class ItemDialog(QDialog):
         super().accept()
 
     def values(self):
-        return self.name.text().strip(), self.type.type_name(), self.link.text().strip()
+        return (self.name.text().strip(), self.type.type_name(), self.part.text().strip(),
+                self.link.text().strip())
 
 
 class NewItemDialog(QDialog):
-    """Add an item: name, type, starting quantity (counted items), and where to order it."""
+    """Add an item: name, type, part number, starting quantity (counted items), order link."""
 
     def __init__(self, win):
         super().__init__(win)
         self.win = win
         self.setWindowTitle("New item")
-        self.setMinimumWidth(460)
+        self.setMinimumWidth(480)
         self.name = QLineEdit()
-        self.name.setPlaceholderText("e.g. HT Test bench, CC Discs, Barcode Scanner")
+        self.name.setPlaceholderText("e.g. HT Test bench, CC Discs · IM3.3, Barcode Scanner")
         self.type = TypeCombo(win)
+        self.part = QLineEdit()
+        self.part.setPlaceholderText("Optional, e.g. 1001033-01E")
         self.qty = QSpinBox()
         self.qty.setRange(0, 999999)
         self.qty.setValue(1)
         self.link = QLineEdit()
         self.link.setPlaceholderText("Optional: where to order more")
-        self.hint = _hint("")
+        self.hint = _hint("You'll add each unit's serial number next.")
         self.type.currentIndexChanged.connect(self._type_changed)
-        _form_dialog(self, [("Name", self.name), ("Type", self.type), ("Quantity", self.qty),
-                            ("", self.hint), ("Order link", self.link)], "Add item")
+        _form_dialog(self, [("Name", self.name), ("Type", self.type), ("Part number", self.part),
+                            ("Quantity", self.qty), ("", self.hint), ("Order link", self.link)], "Add item")
         self._type_changed()
 
     def _type_changed(self, *_):
-        mode = store.tracking_of({"type": self.type.type_name()}, self.win.types)
-        self.qty.setEnabled(mode == "count")
-        self.hint.setText({"serial": "You'll add each unit's serial number next.",
-                           "batch": "You'll add the batches (nickname, serial number, quantity) next.",
-                           }.get(mode, ""))
-        self.hint.setVisible(mode != "count")
+        serial = store.tracking_of({"type": self.type.type_name()}, self.win.types) == "serial"
+        self.qty.setEnabled(not serial)
+        self.hint.setVisible(serial)
 
     def accept(self):
         if not self.name.text().strip():
@@ -148,43 +149,30 @@ class NewItemDialog(QDialog):
 
     def values(self):
         return (self.name.text().strip(), self.type.type_name(), self.qty.value(),
-                self.link.text().strip())
+                self.part.text().strip(), self.link.text().strip())
 
 
-# ── serial numbers & batches ──────────────────────────────────────────────────
+# ── serial numbers ────────────────────────────────────────────────────────────
 
 class UnitDialog(QDialog):
-    """Add or edit one serial-numbered unit, or one batch."""
+    """Add or edit one serial-numbered unit."""
 
-    def __init__(self, parent, title, mode, unit=None):
+    def __init__(self, parent, title, unit=None):
         super().__init__(parent)
         self.setWindowTitle(title)
         self.setMinimumWidth(440)
-        self.mode = mode
         unit = unit or {}
-
         self.serial = QLineEdit(unit.get("serial", ""))
+        self.serial.setPlaceholderText("e.g. HT-12005")
+        self.status = QComboBox()
+        self.status.addItems(store.STATUSES)
+        current = unit.get("status", "working")
+        if current not in store.STATUSES:
+            self.status.addItem(current)
+        self.status.setCurrentText(current)
         self.notes = QLineEdit(unit.get("notes", ""))
         self.notes.setPlaceholderText("Optional")
-        if mode == "batch":
-            self.nickname = QLineEdit(unit.get("nickname", ""))
-            self.nickname.setPlaceholderText("e.g. IM3.3")
-            self.serial.setPlaceholderText("e.g. 1000233-01 A")
-            self.qty = QSpinBox()
-            self.qty.setRange(0, 999999)
-            self.qty.setValue(unit.get("qty", 1))
-            rows = [("Nickname", self.nickname), ("Serial number", self.serial),
-                    ("Quantity", self.qty), ("Notes", self.notes)]
-        else:
-            self.serial.setPlaceholderText("e.g. HT-12005")
-            self.status = QComboBox()
-            self.status.addItems(store.STATUSES)
-            current = unit.get("status", "working")
-            if current not in store.STATUSES:
-                self.status.addItem(current)
-            self.status.setCurrentText(current)
-            rows = [("Serial number", self.serial), ("Status", self.status), ("Notes", self.notes)]
-        _form_dialog(self, rows)
+        _form_dialog(self, [("Serial number", self.serial), ("Status", self.status), ("Notes", self.notes)])
 
     def accept(self):
         if not self.serial.text().strip():
@@ -193,57 +181,46 @@ class UnitDialog(QDialog):
         super().accept()
 
     def values(self):
-        v = dict(serial=self.serial.text().strip(), notes=self.notes.text().strip())
-        if self.mode == "batch":
-            v.update(nickname=self.nickname.text().strip(), qty=self.qty.value())
-        else:
-            v.update(status=self.status.currentText())
-        return v
+        return dict(serial=self.serial.text().strip(), status=self.status.currentText(),
+                    notes=self.notes.text().strip())
 
 
 class UnitsDialog(QDialog):
-    """Lists an item's serial-numbered units (status changes save immediately) or batches."""
+    """An item's serial-numbered units. Status changes save immediately."""
 
     def __init__(self, win, item_id):
         super().__init__(win)
         self.win, self.item_id = win, item_id
-        self._shown = self._mode = None
+        self._shown = None
         self.setMinimumSize(800, 440)
 
         self.title = QLabel()
         self.title.setStyleSheet("font-size:16px; font-weight:bold;")
         self.summary = QLabel()
         self.summary.setStyleSheet(f"color:{MUTED}; font-size:12px;")
-        self.search = _search_box("Search…", self._refilter)
+        self.search = _search_box("Search serial numbers, notes, where it's loaned…", self._refilter)
         self.status_filter = _filter_combo(
             [("All statuses", None)] + [(st, st) for st in store.STATUSES], self._refilter)
         filters = QHBoxLayout()
         filters.addWidget(self.search, 1)
         filters.addWidget(self.status_filter)
 
-        self.table = QTableWidget(0, 0)
-        self.table.verticalHeader().setVisible(False)
-        self.table.verticalHeader().setDefaultSectionSize(40)
-        self.table.setSelectionBehavior(QTableWidget.SelectRows)
-        self.table.setSelectionMode(QTableWidget.SingleSelection)
-        self.table.setEditTriggers(QTableWidget.NoEditTriggers)
-        self.table.setShowGrid(False)
-        self.table.setWordWrap(False)
-        self.table.setFocusPolicy(Qt.NoFocus)
+        self.table = make_table(["Serial number", "Status", "Notes", "Last change"],
+                                widths={0: 150, 1: 170, 3: 175}, stretch=(2,), row_height=40)
         self.table.doubleClicked.connect(self._edit)
 
-        self.add_btn = QPushButton()
-        self.add_btn.setObjectName("primary")
+        add = QPushButton("+ Add unit")
+        add.setObjectName("primary")
         edit = QPushButton("Edit…")
         remove = QPushButton("Remove")
         remove.setObjectName("danger")
         close = QPushButton("Close")
-        self.add_btn.clicked.connect(self._add)
+        add.clicked.connect(self._add)
         edit.clicked.connect(self._edit)
         remove.clicked.connect(self._remove)
         close.clicked.connect(self.accept)
         btns = QHBoxLayout()
-        for b in (self.add_btn, edit, remove):
+        for b in (add, edit, remove):
             btns.addWidget(b)
         btns.addStretch()
         btns.addWidget(close)
@@ -273,98 +250,49 @@ class UnitsDialog(QDialog):
             QMessageBox.information(self, "No selection", "Select a row first.")
         return u
 
-    def _setup_columns(self, mode):
-        self._mode = mode
-        if mode == "batch":
-            headers, widths, stretch = ["Nickname", "Serial number", "Qty", "Notes", "Last change"], \
-                                       {0: 120, 1: 170, 2: 70, 4: 175}, 3
-            self.add_btn.setText("+ Add batch")
-            self.search.setPlaceholderText("Search nicknames, serial numbers, notes…")
-        else:
-            headers, widths, stretch = ["Serial number", "Status", "Notes", "Last change"], \
-                                       {0: 150, 1: 170, 3: 175}, 2
-            self.add_btn.setText("+ Add unit")
-            self.search.setPlaceholderText("Search serial numbers, notes, where it's loaned…")
-        self.status_filter.setVisible(mode != "batch")
-        self.table.setColumnCount(len(headers))
-        self.table.setHorizontalHeaderLabels(headers)
-        hdr = self.table.horizontalHeader()
-        hdr.setSectionResizeMode(stretch, QHeaderView.Stretch)
-        for col, width in widths.items():
-            hdr.setSectionResizeMode(col, QHeaderView.Fixed)
-            self.table.setColumnWidth(col, width)
-        self.table.setSortingEnabled(True)
-        self.table.sortByColumn(0, Qt.AscendingOrder)
-
     def refresh(self):
         it = self._item()
         if it is None:
             self.reject()
             return
-        mode = self.win._mode(it)
-        snapshot = (it["name"], mode, repr(it["units"]))
+        snapshot = (it["name"], repr(it["units"]))
         if snapshot == self._shown:
             return              # unchanged: don't rebuild (keeps open dropdowns alive)
         self._shown = snapshot
         keep = _selected_row_id(self.table)
-        if mode != self._mode:
-            self._setup_columns(mode)
-
-        batch = mode == "batch"
-        self.setWindowTitle(f'{"Batches" if batch else "Serial numbers"} — {it["name"]}')
+        self.setWindowTitle(f'Serial numbers — {it["name"]}')
         self.title.setText(it["name"] + (f'  ·  {it["type"]}' if it.get("type") else ""))
-        if batch:
-            summary = (f'{it["qty"]} total in {len(it["units"])} batch(es)' if it["units"] else
-                       "No batches yet. Click “+ Add batch” to add one.")
-        else:
-            summary = (_unit_summary(it["units"]) if it["units"] else
-                       "No serial numbers yet. Click “+ Add unit” to add one.")
+        summary = (_unit_summary(it["units"]) if it["units"] else
+                   "No serial numbers yet. Click “+ Add unit” to add one.")
         self.summary.setText(summary)
 
         query = self.search.text().strip().lower()
-        status = None if batch else self.status_filter.currentData()
+        status = self.status_filter.currentData()
         units = [u for u in it["units"]
                  if (not status or u["status"] == status)
-                 and (not query or any(query in (u.get(k) or "").lower()
-                                       for k in ("serial", "nickname", "notes", "loaned_to")))]
+                 and (not query or any(query in (u.get(k) or "").lower() for k in ("serial", "notes", "loaned_to")))]
         if len(units) < len(it["units"]):
             self.summary.setText(f"{summary}   ·   showing {len(units)} of {len(it['units'])}")
 
         _reset_rows(self.table, len(units))
         for r, u in enumerate(units):
-            cells = []
-            if batch:
-                cells.append(SortItem(u["nickname"], (_natural(u["nickname"]), _natural(u["serial"]))))
-                cells.append(SortItem(u["serial"]))
-                qty = SortItem(str(u["qty"]), u["qty"])
-                qty.setTextAlignment(Qt.AlignCenter)
-                qty.setForeground(QColor(RED if u["qty"] == 0 else INK))
-                cells.append(qty)
-                notes_text = u.get("notes", "")
-            else:
-                cells.append(SortItem(u["serial"]))
-                cells.append(SortItem("", (STATUS_RANK.get(u["status"], 99), _natural(u["serial"]))))
-                notes_text = " · ".join(filter(None, [
-                    f'On loan → {u["loaned_to"]}' if u["status"] == "loaned" and u.get("loaned_to") else "",
-                    u.get("notes", "")]))
+            serial = SortItem(u["serial"])
+            serial.setData(Qt.UserRole, u["id"])
+            serial.setFont(QFont("Helvetica", 13, QFont.Bold))
+            status_key = SortItem("", (STATUS_RANK.get(u["status"], 99), _natural(u["serial"])))
+            notes_text = " · ".join(filter(None, [
+                f'On loan → {u["loaned_to"]}' if u["status"] == "loaned" and u.get("loaned_to") else "",
+                u.get("notes", "")]))
             notes = SortItem(notes_text)
             notes.setToolTip(notes_text)
-            if not batch and u["status"] == "loaned":
+            if u["status"] == "loaned":
                 notes.setForeground(QColor(UNIT_COLORS["loaned"]))
-            cells.append(notes)
             when, who = _ago(u.get("updated_at", "")), u.get("updated_by", "")
-            change = SortItem(f"{when} · {who}" if when and who else when or who,
-                              u.get("updated_at", ""))
+            change = SortItem(f"{when} · {who}" if when and who else when or who, u.get("updated_at", ""))
             change.setForeground(QColor(MUTED))
-            change.setFont(QFont("Helvetica", 11))
-            cells.append(change)
-
-            cells[0].setData(Qt.UserRole, u["id"])
-            cells[0].setFont(QFont("Helvetica", 13, QFont.Bold))
-            for c, cell in enumerate(cells):
+            for c, cell in enumerate((serial, status_key, notes, change)):
                 self.table.setItem(r, c, cell)
-            if not batch:
-                self.table.setCellWidget(r, 1, self._status_combo(u))
+            self.table.setCellWidget(r, 1, self._status_combo(u))
         self.table.setSortingEnabled(True)
         _reselect(self.table, keep)
 
@@ -387,17 +315,16 @@ class UnitsDialog(QDialog):
     def _add(self):
         it = self._item()
         if not it: return
-        batch = self._mode == "batch"
-        dlg = UnitDialog(self, f'{"Add batch" if batch else "Add unit"} — {it["name"]}', self._mode)
+        dlg = UnitDialog(self, f'Add unit — {it["name"]}')
         if dlg.exec_() != QDialog.Accepted: return
         v = dlg.values()
         self.win._do(lambda: self.win.backend.add_unit(self.item_id, **v),
                      f'Added {v["serial"]} to {it["name"]}.')
 
-    def _edit(self):
+    def _edit(self, *_):
         u = self._selected_unit()
         if not u: return
-        dlg = UnitDialog(self, f'Edit — {u["serial"]}', self._mode, u)
+        dlg = UnitDialog(self, f'Edit — {u["serial"]}', u)
         if dlg.exec_() != QDialog.Accepted: return
         unit_id, v = u["id"], dlg.values()
         self.win._do(lambda: self.win.backend.update_unit(self.item_id, unit_id, **v),
@@ -406,12 +333,11 @@ class UnitsDialog(QDialog):
     def _remove(self):
         u = self._selected_unit()
         if not u: return
-        what = f'batch {u["nickname"]} · {u["serial"]}' if self._mode == "batch" else f'unit {u["serial"]}'
-        reply = QMessageBox.question(self, "Remove", f"Remove {what}?",
+        reply = QMessageBox.question(self, "Remove", f'Remove unit {u["serial"]}?',
                                      QMessageBox.Yes | QMessageBox.No)
         if reply != QMessageBox.Yes: return
-        unit_id = u["id"]
-        self.win._do(lambda: self.win.backend.remove_unit(self.item_id, unit_id), f"Removed {what}.")
+        unit_id, serial = u["id"], u["serial"]
+        self.win._do(lambda: self.win.backend.remove_unit(self.item_id, unit_id), f"Removed unit {serial}.")
 
 
 # ── orders ────────────────────────────────────────────────────────────────────
@@ -442,55 +368,19 @@ class OrderDialog(QDialog):
 
 
 class ReceiveDialog(QDialog):
-    """Mark an order received: how many arrived, and (for discs) which batch they go in."""
+    """Mark an order received: how many arrived."""
 
-    NEW = "__new__"
-
-    def __init__(self, parent, order, it, mode):
+    def __init__(self, parent, order, it):
         super().__init__(parent)
         self.setWindowTitle(f'Receive — {it["name"]}')
-        self.setMinimumWidth(460)
-        self.batch = None
-        rows = []
-        if mode == "batch":
-            self.batch = QComboBox()
-            for u in sorted(it["units"], key=lambda u: (u["nickname"].lower(), u["serial"].lower())):
-                self.batch.addItem(f'{u["nickname"]} · {u["serial"]}  ({u["qty"]} now)', u["id"])
-            self.batch.addItem("+ New batch…", self.NEW)
-            self.nickname = QLineEdit()
-            self.nickname.setPlaceholderText("e.g. IM3.3")
-            self.serial = QLineEdit()
-            self.serial.setPlaceholderText("e.g. 1000233-01 A")
-            rows += [("Add to batch", self.batch), ("New batch nickname", self.nickname),
-                     ("New batch serial", self.serial)]
-            self.batch.currentIndexChanged.connect(self._toggle_new)
+        self.setMinimumWidth(420)
         self.qty = QSpinBox()
         self.qty.setRange(1, 999999)
         self.qty.setValue(order["qty"])
-        rows.append(("Quantity received", self.qty))
-        _form_dialog(self, rows, "Mark received")
-        if self.batch:
-            self._toggle_new()
-
-    def _toggle_new(self):
-        new = self.batch.currentData() == self.NEW
-        for w in (self.nickname, self.serial):
-            w.setEnabled(new)
-
-    def accept(self):
-        if self.batch and self.batch.currentData() == self.NEW and not self.serial.text().strip():
-            QMessageBox.warning(self, "Missing serial", "Enter a serial number for the new batch.")
-            return
-        super().accept()
+        _form_dialog(self, [("Quantity received", self.qty)], "Mark received")
 
     def values(self):
-        v = dict(qty=self.qty.value())
-        if self.batch:
-            if self.batch.currentData() == self.NEW:
-                v["new_batch"] = (self.nickname.text().strip(), self.serial.text().strip())
-            else:
-                v["unit_id"] = self.batch.currentData()
-        return v
+        return dict(qty=self.qty.value())
 
 
 # ── check out / return ────────────────────────────────────────────────────────
@@ -498,10 +388,10 @@ class ReceiveDialog(QDialog):
 class MoveDialog(QDialog):
     """Check out, return, restock or remove stock, adapting to how the item is tracked.
 
-    loan     serial: pick a unit · batch: pick a batch + qty · count: qty.  Where it's going is required.
-    return   serial: pick a loaned unit + its condition · batch/count: pick an open loan + qty.
-    restock  batch: pick a batch + qty · count: qty.  (Serial items add units under Serial numbers.)
-    remove   serial: pick a unit · batch: pick a batch + qty · count: qty.  Reason is optional.
+    loan     serial: pick a unit · count: how many.  Where it's going is required.
+    return   serial: pick a loaned unit + its condition · count: pick an open loan + how many.
+    restock  count: how many.  (Serial items add units under Serial numbers.)
+    remove   serial: pick a unit · count: how many.  Reason is optional.
     """
 
     TITLES = {"loan": "Check out", "return": "Return", "restock": "Restock", "remove": "Remove"}
@@ -526,32 +416,22 @@ class MoveDialog(QDialog):
                 self.status.addItems([st for st in store.STATUSES if st != "loaned"])
                 rows.append(("Condition", self.status))
         else:
-            limited = kind in ("loan", "remove", "return")
             if kind == "return":
                 self.unit = QComboBox()
                 for ln in sorted(choices, key=lambda ln: ln.get("loaned_at", "")):
-                    what = f'{ln["batch"]} · ' if ln.get("batch") else ""
-                    self.unit.addItem(f'{ln["qty"]} × {what}at {ln["loaned_to"]}  '
+                    self.unit.addItem(f'{ln["qty"]} × at {ln["loaned_to"]}  '
                                       f'(since {ln.get("loaned_at", "")[:10]})', ln["id"])
                     self.unit.setItemData(self.unit.count() - 1, ln["qty"], Qt.UserRole + 1)
                 rows.append(("Loan", self.unit))
-            elif mode == "batch":
-                self.unit = QComboBox()
-                for u in sorted(choices, key=lambda u: (_natural(u["nickname"]), _natural(u["serial"]))):
-                    self.unit.addItem(f'{u["nickname"]} · {u["serial"]}  ({u["qty"]} in stock)', u["id"])
-                    self.unit.setItemData(self.unit.count() - 1, u["qty"], Qt.UserRole + 1)
-                rows.append(("Batch", self.unit))
             self.qty = QSpinBox()
             self.qty.setRange(1, 999999)
             rows.append(("Quantity", self.qty))
-            if limited:
-                if self.unit:
-                    self.unit.currentIndexChanged.connect(self._limit_qty)
-                    self._limit_qty()
-                else:
-                    self.qty.setMaximum(max(1, it["qty"]))
-            if kind == "return" and self.unit:
+            if self.unit:
+                self.unit.currentIndexChanged.connect(self._limit_qty)
+                self._limit_qty()
                 self.qty.setValue(self.qty.maximum())      # default: return the whole loan
+            elif kind in ("loan", "remove"):
+                self.qty.setMaximum(max(1, it["qty"]))
 
         self.note = QLineEdit()
         if kind == "loan":
@@ -564,12 +444,12 @@ class MoveDialog(QDialog):
             self.note.setPlaceholderText("Optional")
             rows.append(("Note", self.note))
 
-        _form_dialog(self, rows, self.OK[kind])
+        _form_dialog(self, rows, self.OK[kind], danger=kind == "remove")
         self.setMinimumWidth(480)
 
     @staticmethod
     def choices(it, mode, kind, loans=()):
-        """What can be picked: units, batches, or open loans. Empty means nothing to do."""
+        """What can be picked: units or open loans. Empty means nothing to do."""
         if mode == "serial":
             want = {"loan": lambda u: u["status"] in store.LOANABLE,
                     "return": lambda u: u["status"] == "loaned",
@@ -577,8 +457,6 @@ class MoveDialog(QDialog):
             return [u for u in it["units"] if want(u)]
         if kind == "return":
             return [ln for ln in loans if ln["item_id"] == it["id"] and ln["status"] == "loaned"]
-        if mode == "batch":
-            return list(it["units"]) if kind == "restock" else [u for u in it["units"] if u["qty"] > 0]
         return []
 
     def _limit_qty(self):

@@ -13,7 +13,8 @@ from ui.widgets import PageHeader
 # filter → which log actions it covers
 GROUPS = [("all", "All", None),
           ("loans", "Loans && returns", {"loan", "return", "check out"}),
-          ("stock", "Restock && remove", {"restock", "remove", "remove unit", "add batch", "add unit"}),
+          ("stock", "Restock && remove", {"restock", "remove", "remove unit", "add batch", "add unit",
+                                         "convert batch"}),
           ("orders", "Orders", {"order", "received", "cancel order"}),
           ("edits", "Edits", {"add", "edit", "edit unit", "add type", "import", "rename"})]
 ACTION_PILL = {"loan": "info", "check out": "info", "return": "ok", "restock": "ok", "received": "ok", "remove": "out",

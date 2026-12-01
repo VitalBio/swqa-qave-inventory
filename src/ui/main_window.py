@@ -72,6 +72,7 @@ class MainWindow(QMainWindow):
         self.net_pool = QThreadPool(self)              # update checks, off the sheet queue
         self._tasks, self._net_tasks = set(), set()
         self._units_dlg = None
+        self._converting = False
 
         self._build_ui()
         self._refresh_all()
@@ -148,7 +149,7 @@ class MainWindow(QMainWindow):
         return 2
 
     def _kind(self, it):
-        """"out", "low" (counted / batches), "repair" (serial units broken or in repairs), or "ok"."""
+        """"out", "low" (counted items), "repair" (serial units broken or in repairs), or "ok"."""
         level = self._level(it)
         if level == 0:
             return "out"
@@ -165,9 +166,6 @@ class MainWindow(QMainWindow):
             return ["None working", "Needs repair", "Healthy"][level], _unit_summary(it["units"])
         label = ["Out of stock", "Low", "Healthy"][level]
         detail = ["Out of stock", f"At or below {self.cfg['low_stock']}", "In stock"][level]
-        if mode == "batch":
-            n = len(it["units"])
-            detail = f'{detail} · {n} batch{"es" if n != 1 else ""}' if n else "No batches yet"
         return label, detail
 
     def _open_loans_for(self, it):
@@ -343,6 +341,22 @@ class MainWindow(QMainWindow):
             self._units_dlg.refresh()
         if msg:
             self._set_status(msg(data) if callable(msg) else msg)
+        if store.needs_batch_migration(data) and self.backend and not self._converting:
+            self._convert_batches()
+
+    def _convert_batches(self):
+        """Data from before v2.0: turn each disc batch into its own item, once."""
+        self._converting = True
+        n = sum(len(i["units"]) for i in self.items if self._mode(i) == store.LEGACY_BATCH)
+
+        def done(data):
+            self._converting = False
+            self._set_items(data, f"Converted {n} batch{'es' if n != 1 else ''} into their own items.")
+
+        def failed(exc):
+            self._converting = False
+            self._on_error(exc, note="The batches weren't converted; the app will try again on the next sync.")
+        self._run(self.backend.migrate_batches, done, failed, busy_msg="Converting batches into items…")
 
     def _refresh_all(self):
         n_types = len({i.get("type") for i in self.items if i.get("type")})
@@ -414,8 +428,8 @@ class MainWindow(QMainWindow):
         dlg = NewItemDialog(self)
         if dlg.exec_() != QDialog.Accepted:
             return
-        name, type_, qty, link = dlg.values()
-        mode = store.tracking_of({"type": type_}, self.types)
+        name, type_, qty, part, link = dlg.values()
+        serial = store.tracking_of({"type": type_}, self.types) == "serial"
         if any(i["name"].lower() == name.lower() for i in self.items):
             QMessageBox.warning(self, "Duplicate", f'"{name}" already exists.')
             return
@@ -424,24 +438,21 @@ class MainWindow(QMainWindow):
             it = next((i for i in data["items"] if i["name"] == name), None)
             if not it:
                 return
-            if link:
-                self._do(lambda: self.backend.edit_item(it["id"], name, type_, link), None)
             self.show_page("stock")
             self.pages["stock"].select(it["id"])
-            if mode != "count":                       # serial / batch items: add units right away
+            if serial:                                # add each unit's serial number right away
                 self.open_units(it)
 
-        msg = f'Added "{name}" ×{qty}.' if mode == "count" else f'Added "{name}".'
-        self._do(lambda: self.backend.add(name, qty if mode == "count" else 0, type_), msg, then=after)
+        msg = f'Added "{name}".' if serial else f'Added "{name}" ×{qty}.'
+        self._do(lambda: self.backend.add(name, 0 if serial else qty, type_, part, link), msg, then=after)
 
     def checkout(self, it):
         """Check out = lend. Always asks where it's going; shows up under Loans."""
         mode, item_id, name = self._mode(it), it["id"], it["name"]
-        if mode != "count" and not MoveDialog.choices(it, mode, "loan"):
+        if mode == "serial" and not MoveDialog.choices(it, mode, "loan"):
             if not it["units"]:
-                what = "batches" if mode == "batch" else "serial numbers"
                 QMessageBox.information(self, "Nothing to check out",
-                                        f'"{name}" has no {what} recorded yet. Add them first.')
+                                        f'"{name}" has no serial numbers recorded yet. Add them first.')
                 return self.open_units(it)
             QMessageBox.information(self, "Nothing available",
                                     f'No "{name}" available to check out.' +
@@ -459,8 +470,7 @@ class MainWindow(QMainWindow):
             self._do(lambda: self.backend.loan_unit(item_id, v["unit_id"], v["note"]),
                      f'{serial} loaned → {v["note"]}.')
         else:
-            unit_id = v["unit_id"] if mode == "batch" else None
-            self._do(lambda: self.backend.loan_stock(item_id, v["qty"], v["note"], unit_id),
+            self._do(lambda: self.backend.loan_stock(item_id, v["qty"], v["note"]),
                      f'Loaned {v["qty"]}× {name} → {v["note"]}.')
 
     def return_item(self, it):
@@ -507,25 +517,17 @@ class MainWindow(QMainWindow):
             QMessageBox.information(self, "Add units", f'"{name}" is tracked by serial number.\n\n'
                                     "Add the new units with their serial numbers.")
             return self.open_units(it)
-        if mode == "batch" and not it["units"]:
-            QMessageBox.information(self, "No batches", f'"{name}" has no batches yet. Add one first.')
-            return self.open_units(it)
         dlg = MoveDialog(self, it, mode, "restock")
         if dlg.exec_() != QDialog.Accepted: return
         v = dlg.values()
-        if mode == "batch":
-            unit = self._unit(it, v["unit_id"])
-            self._do(lambda: self.backend.adjust_batch(item_id, v["unit_id"], v["qty"], v["note"]),
-                     f'Restocked {unit.get("nickname")} · {unit.get("serial")} +{v["qty"]}.')
-        else:
-            self._do(lambda: self.backend.adjust(item_id, v["qty"], v["note"]),
-                     lambda d: f'Restocked "{name}" +{v["qty"]} → {self._qty_of(d, item_id)} in stock.')
+        self._do(lambda: self.backend.adjust(item_id, v["qty"], v["note"]),
+                 lambda d: f'Restocked "{name}" +{v["qty"]} → {self._qty_of(d, item_id)} in stock.')
 
     def remove_stock(self, it):
         """Take stock out for good (used up, broken, sold). Not tracked as a loan."""
         mode, item_id, name = self._mode(it), it["id"], it["name"]
-        if (mode != "count" and not MoveDialog.choices(it, mode, "remove")) or \
-                (mode == "count" and it["qty"] == 0):
+        if (mode == "serial" and not MoveDialog.choices(it, mode, "remove")) or \
+                (mode != "serial" and it["qty"] == 0):
             QMessageBox.information(self, "Nothing to remove", f'No "{name}" in stock to remove.')
             return
         dlg = MoveDialog(self, it, mode, "remove")
@@ -535,10 +537,6 @@ class MainWindow(QMainWindow):
             serial = self._unit(it, v["unit_id"]).get("serial")
             self._do(lambda: self.backend.remove_unit(item_id, v["unit_id"], v["note"]),
                      f"Removed {serial} from inventory.")
-        elif mode == "batch":
-            self._do(lambda: self.backend.adjust_batch(item_id, v["unit_id"], -v["qty"], v["note"],
-                                                       action="remove"),
-                     f'Removed {v["qty"]}× {name} from inventory.')
         else:
             self._do(lambda: self.backend.adjust(item_id, -v["qty"], v["note"], action="remove"),
                      lambda d: f'Removed {v["qty"]}× {name} — {self._qty_of(d, item_id)} left.')
@@ -546,27 +544,26 @@ class MainWindow(QMainWindow):
     def edit(self, it):
         dlg = ItemDialog(self, it)
         if dlg.exec_() != QDialog.Accepted: return
-        name, type_, link = dlg.values()
+        name, type_, part, link = dlg.values()
         old_mode = self._mode(it)
         new_mode = store.tracking_of(dict(it, type=type_), self.types)
         if new_mode != old_mode:
             if it["units"]:
                 QMessageBox.warning(self, "Can't change type",
-                                    f'"{it["name"]}" has serial numbers or batches recorded. Remove '
+                                    f'"{it["name"]}" has serial numbers recorded. Remove '
                                     "them first, or pick a type that is tracked the same way.")
                 return
             if old_mode == "count" and it["qty"] > 0:
-                what = "batches" if new_mode == "batch" else "serial numbers"
                 reply = QMessageBox.question(
                     self, "Change type",
                     f'"{it["name"]}" currently has a quantity of {it["qty"]}.\n\n'
-                    f"As a {type_}, its quantity will come from the {what} you add. Continue?",
+                    f"As a {type_}, its quantity will come from the serial numbers you add. Continue?",
                     QMessageBox.Yes | QMessageBox.No)
                 if reply != QMessageBox.Yes: return
         item_id = it["id"]
         then = (lambda d: self.open_units(self.item(item_id))) \
-            if new_mode != old_mode and new_mode != "count" else None
-        self._do(lambda: self.backend.edit_item(item_id, name, type_, link), f'Saved "{name}".', then=then)
+            if new_mode != old_mode and new_mode == "serial" else None
+        self._do(lambda: self.backend.edit_item(item_id, name, type_, link, part), f'Saved "{name}".', then=then)
 
     def delete_item(self, it):
         reply = QMessageBox.question(self, "Delete item",
@@ -610,7 +607,7 @@ class MainWindow(QMainWindow):
             self._do(lambda: self.backend.receive_order(order_id), f'Received {o["qty"]}× {it["name"]}.',
                      then=lambda d: self.open_units(self.item(item_id)))
             return
-        dlg = ReceiveDialog(parent, o, it, mode)
+        dlg = ReceiveDialog(parent, o, it)
         if dlg.exec_() != QDialog.Accepted: return
         v = dlg.values()
         self._do(lambda: self.backend.receive_order(order_id, **v),

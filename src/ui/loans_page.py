@@ -1,5 +1,5 @@
 """
-Loans: everything checked out — serial units, counted items, disc batches — where it
+Loans: everything checked out — serial units and counted items — where it
 is, since when, and who loaned it. Places on the left; return from the table.
 """
 
@@ -47,7 +47,7 @@ class LoansPage(QWidget):
         ret.setObjectName("primary")
         ret.clicked.connect(self._return)
         self.table_card = Card("On loan", "", [ret], margins=(18, 16, 18, 10))
-        self.table = make_table(["Item", "Serial / batch", "Qty", "Where", "Since", "Loaned by", ""],
+        self.table = make_table(["Item", "Serial number", "Qty", "Where", "Since", "Loaned by", ""],
                                 widths={1: 190, 2: 60, 4: 110, 5: 120, 6: 110}, stretch=(0, 3), sort_col=3)
         self.table.doubleClicked.connect(self._return)
         self.table_card.body.addWidget(self.table, 1)

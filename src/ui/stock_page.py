@@ -1,6 +1,6 @@
 """
 Stock: every item, filterable by status and type. Selecting an item opens its detail
-panel on the right — the one place for its actions, units or batches, loans and history.
+panel on the right — the one place for its actions, serial numbers, loans and history.
 """
 
 from PyQt5.QtWidgets import (
@@ -103,8 +103,7 @@ class ItemPanel(QFrame):
         tags.addWidget(pill(f"● {label}", LEVEL_PILL[level]))
         if it.get("type"):
             tags.addWidget(pill(it["type"], "neutral"))
-        tags.addWidget(_small_label({"serial": "by serial number", "batch": "in batches",
-                                     "count": "counted"}[mode], MUTED, 12))
+        tags.addWidget(_small_label("by serial number" if mode == "serial" else "counted", MUTED, 12))
         tags.addStretch(1)
         edit = QPushButton("Edit")
         edit.setObjectName("link")
@@ -112,6 +111,11 @@ class ItemPanel(QFrame):
         tags.addWidget(edit)
         self.lay.addLayout(tags)
         self.lay.addWidget(_small_label(detail, SUBTLE, 12))
+        if it.get("part_number"):
+            part = QLabel(f'Part number&nbsp; <b>{it["part_number"]}</b>')
+            part.setTextInteractionFlags(Qt.TextSelectableByMouse)
+            part.setStyleSheet(f"color:{SUBTLE}; font-size:12px;")
+            self.lay.addWidget(part)
 
         # numbers
         stats = QHBoxLayout()
@@ -138,9 +142,8 @@ class ItemPanel(QFrame):
         grid.addWidget(self._button("+  Restock", lambda: win.restock(it)), 1, 0)
         grid.addWidget(self._button("−  Remove", lambda: win.remove_stock(it)), 1, 1)
         grid.addWidget(self._button("▣  Order", lambda: win.order(it)), 2, 0)
-        if mode != "count":
-            grid.addWidget(self._button("Batches…" if mode == "batch" else "Serial numbers…",
-                                        lambda: win.open_units(it)), 2, 1)
+        if mode == "serial":
+            grid.addWidget(self._button("Serial numbers…", lambda: win.open_units(it)), 2, 1)
         self.lay.addLayout(grid)
 
         # order link
@@ -157,27 +160,23 @@ class ItemPanel(QFrame):
         row.addStretch(1)
         self.lay.addLayout(row)
 
-        # units / batches
-        if mode != "count":
+        # serial numbers
+        if mode == "serial":
             manage = QPushButton("Manage")
             manage.setObjectName("link")
             manage.clicked.connect(lambda: win.open_units(it))
-            self._section("Batches" if mode == "batch" else "Serial numbers", manage)
-            units = sorted(it["units"], key=lambda u: (_natural(u.get("nickname", "")), _natural(u["serial"])))
+            self._section("Serial numbers", manage)
+            units = sorted(it["units"], key=lambda u: _natural(u["serial"]))
             if not units:
                 self.lay.addWidget(_small_label("None yet.", MUTED, 12))
             for u in units[:10]:
                 r = QHBoxLayout()
-                if mode == "batch":
-                    r.addWidget(QLabel(f'<b>{u["nickname"] or "—"}</b> · {u["serial"]}'), 1)
-                    r.addWidget(QLabel(f'<b>{u["qty"]}</b>'))
-                else:
-                    r.addWidget(QLabel(f'<b>{u["serial"]}</b>'))
-                    where = u.get("loaned_to") if u["status"] == "loaned" else u.get("notes", "")
-                    w = _small_label(where or "", MUTED, 12)
-                    w.setToolTip(where or "")
-                    r.addWidget(w, 1)
-                    r.addWidget(pill(u["status"], UNIT_PILL.get(u["status"], "neutral")))
+                r.addWidget(QLabel(f'<b>{u["serial"]}</b>'))
+                where = u.get("loaned_to") if u["status"] == "loaned" else u.get("notes", "")
+                w = _small_label(where or "", MUTED, 12)
+                w.setToolTip(where or "")
+                r.addWidget(w, 1)
+                r.addWidget(pill(u["status"], UNIT_PILL.get(u["status"], "neutral")))
                 self.lay.addLayout(r)
             if len(units) > 10:
                 self.lay.addWidget(_small_label(f"+ {len(units) - 10} more", MUTED, 12))
@@ -188,8 +187,7 @@ class ItemPanel(QFrame):
             self._section("On loan")
             for ln in loans:
                 r = QHBoxLayout()
-                what = f'{ln["batch"]} · ' if ln.get("batch") else ""
-                r.addWidget(QLabel(f'<b>{ln["qty"]}</b> × {what}{ln["loaned_to"]}'), 1)
+                r.addWidget(QLabel(f'<b>{ln["qty"]}</b> × {ln["loaned_to"]}'), 1)
                 r.addWidget(_small_label(_ago(ln.get("loaned_at", "")), MUTED, 12))
                 ret = QPushButton("Return")
                 ret.clicked.connect(lambda _=0, ln=ln: win.return_loan(ln["id"]))
@@ -225,7 +223,7 @@ class StockPage(QWidget):
 
         self.search = QLineEdit()
         self.search.setObjectName("search")
-        self.search.setPlaceholderText("🔍  Search items, types, serial numbers, nicknames…")
+        self.search.setPlaceholderText("🔍  Search items, types, part and serial numbers…")
         self.search.setClearButtonEnabled(True)
         self.search.textChanged.connect(self.refresh)
         new = QPushButton("+  New item")
@@ -256,7 +254,7 @@ class StockPage(QWidget):
         chips.addWidget(self.count)
 
         self.table = make_table(["Item", "In stock", "On loan", "On order", "Status", "Order from"],
-                                widths={1: 72, 2: 72, 3: 80, 4: 138, 5: 150}, stretch=(0,), sort_col=4,
+                                widths={1: 84, 2: 78, 3: 86, 4: 156, 5: 140}, stretch=(0,), sort_col=4,
                                 row_height=52)
         self.table.itemSelectionChanged.connect(self._selected)
         self.table.cellDoubleClicked.connect(self._double_clicked)
@@ -307,8 +305,8 @@ class StockPage(QWidget):
     def _matches(self, it, query, show, type_):
         win = self.win
         if query and not (query in it["name"].lower() or query in it.get("type", "").lower()
-                          or any(query in u["serial"].lower() or query in u.get("nickname", "").lower()
-                                 for u in it["units"])):
+                          or query in it.get("part_number", "").lower()
+                          or any(query in u["serial"].lower() for u in it["units"])):
             return False
         if type_ is not None and (it.get("type") or "").lower() != type_.lower():
             return False
@@ -360,9 +358,8 @@ class StockPage(QWidget):
             cells[1].setFont(_bold(cells[1].font()))
             if on_loan:
                 cells[2].setForeground(QColor(BLUE))
-            sub = " · ".join(filter(None, [it.get("type") or "No type",
-                                           {"serial": f'{len(it["units"])} serial numbers',
-                                            "batch": f'{len(it["units"])} batches'}.get(mode, "")]))
+            sub = " · ".join(filter(None, [it.get("type") or "No type", it.get("part_number", ""),
+                                           f'{len(it["units"])} serial numbers' if mode == "serial" else ""]))
             self.table.setCellWidget(r, 0, item_cell(it["name"], sub))
             status = pill_cell(f"● {label}", LEVEL_PILL[level])
             status.setToolTip(detail)

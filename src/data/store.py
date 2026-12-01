@@ -9,14 +9,17 @@ Every operation re-reads the current data before changing it, so edits made
 by other people (or typed straight into the sheet) are never overwritten.
 
 Each item has a type, and each type has a tracking mode:
-  • count  – just a quantity (e.g. Cables)
+  • count  – just a quantity (e.g. Cables, Disc)
   • serial – one "unit" per serial number, each with a status (e.g. Test Bench)
-  • batch  – "units" are batches: nickname + serial + quantity (e.g. Disc)
-For serial and batch items, the item's qty is derived from its units.
+For serial items, the item's qty is the number of units. Any item can have a
+part number (e.g. a disc lot's 1001033-01E).
+
+Before v2.0 there was a third mode, "batch" (an item holding nickname + serial +
+quantity batches). migrate_batches() turns each batch into its own counted item.
 
 Checking out always means lending: serial units are marked "loaned"; counted
-items and batches get a loan record (the Loans tab) and their stock goes down
-until they're returned. Removing stock (used up, broken, …) is separate.
+items get a loan record (the Loans tab) and their stock goes down until they're
+returned. Removing stock (used up, broken, …) is separate.
 
 Orders track stock that has been ordered but not yet received: quantity,
 where to order it (link), and a note. Receiving an order adds the stock.
@@ -28,7 +31,7 @@ from datetime import datetime
 APP_NAME = "QaveInventory"
 TIME_FMT = "%Y-%m-%d %H:%M"
 
-INV_HEADERS  = ["id", "name", "type", "qty", "order_link", "updated_at", "updated_by"]
+INV_HEADERS  = ["id", "name", "type", "part_number", "qty", "order_link", "updated_at", "updated_by"]
 UNIT_HEADERS = ["id", "item_id", "item", "nickname", "serial", "qty", "status", "notes",
                 "loaned_to", "loaned_at", "loaned_by", "updated_at", "updated_by"]
 TYPE_HEADERS = ["name", "tracking"]
@@ -39,13 +42,13 @@ ORDER_HEADERS = ["id", "item_id", "item", "qty", "link", "note", "status",
 LOG_HEADERS  = ["timestamp", "user", "action", "item", "change", "qty_after", "note"]
 
 TRACKING = {"count":  "Count only",
-            "serial": "Serial number per unit",
-            "batch":  "Batches (nickname + serial number + quantity)"}
+            "serial": "Serial number per unit"}
+LEGACY_BATCH = "batch"                 # pre-v2.0 tracking mode, converted by migrate_batches()
 DEFAULT_TYPES = [{"name": "Test Bench",  "tracking": "serial"},
                  {"name": "TBox",        "tracking": "serial"},
                  {"name": "Instruments", "tracking": "serial"},
                  {"name": "Cables",      "tracking": "count"},
-                 {"name": "Disc",        "tracking": "batch"}]
+                 {"name": "Disc",        "tracking": "count"}]
 STATUSES  = ["working", "loaned", "broken", "in repairs", "dormant"]
 LOG_KEEP  = 2000                           # change-log entries kept in memory for history and charts
 LOANABLE  = ("working", "dormant")       # statuses a unit can be checked out from
@@ -99,6 +102,7 @@ def load_cache():
     for i in items:
         i.setdefault("type", "")
         i.setdefault("order_link", "")
+        i.setdefault("part_number", "")
         for u in i.setdefault("units", []):
             for k, v in (("nickname", ""), ("qty", 1), ("status", "working"),
                          ("notes", ""), ("loaned_to", ""), ("loaned_at", ""), ("loaned_by", "")):
@@ -182,8 +186,12 @@ def _to_int(text):
     except ValueError:
         return 0
 
+def needs_batch_migration(data):
+    """True while any type still tracks batches (data from before v2.0)."""
+    return any(t.get("tracking") == LEGACY_BATCH for t in data.get("types", []))
+
 def tracking_of(item, types):
-    """"count", "serial" or "batch" for an item, based on its type."""
+    """"count" or "serial" for an item, based on its type ("batch" for unconverted old data)."""
     name = (item.get("type") or "").lower()
     for t in types:
         if t["name"].lower() == name:
@@ -218,6 +226,7 @@ class Backend:
     def _update_units(self, item, units): raise NotImplementedError
     def _delete_units(self, units): raise NotImplementedError
     def _insert_type(self, t): raise NotImplementedError
+    def _update_type(self, t): raise NotImplementedError
     def _insert_order(self, order): raise NotImplementedError
     def _update_orders(self, orders): raise NotImplementedError
     def _insert_loan(self, loan): raise NotImplementedError
@@ -256,8 +265,6 @@ class Backend:
         mode = self._tracking(it)
         if mode == "serial":
             it["qty"] = len(it["units"])
-        elif mode == "batch":
-            it["qty"] = sum(u["qty"] for u in it["units"])
 
     def _find(self, items, item_id):
         it = next((i for i in items if i["id"] == item_id), None)
@@ -271,14 +278,7 @@ class Backend:
             raise InventoryError("That unit no longer exists — someone may have removed it.")
         return u
 
-    def _check_unit(self, items, it, serial, nickname="", unit_id=None):
-        if self._tracking(it) == "batch":       # batches: nickname + serial unique per item
-            for u in it["units"]:
-                if (u["serial"].lower(), u["nickname"].lower()) == (serial.lower(), nickname.lower()) \
-                        and u["id"] != unit_id:
-                    raise InventoryError(f'{it["name"]} already has batch "{nickname} · {serial}". '
-                                         "Restock that batch instead.")
-            return
+    def _check_unit(self, items, it, serial, unit_id=None):
         for i in items:                         # serial numbers: unique everywhere
             if self._tracking(i) != "serial":
                 continue
@@ -300,11 +300,12 @@ class Backend:
 
     # ── items ──
 
-    def add(self, name, qty, type_=""):
+    def add(self, name, qty, type_="", part_number="", order_link=""):
         items = self.fetch()
         if any(i["name"].lower() == name.lower() for i in items):
             raise InventoryError(f'"{name}" already exists.')
-        item = {"id": str(uuid.uuid4()), "name": name, "type": type_, "qty": qty, "units": []}
+        item = {"id": str(uuid.uuid4()), "name": name, "type": type_, "part_number": part_number,
+                "qty": qty, "order_link": order_link, "units": []}
         self._recount(item)
         items.append(self._stamp(item))
         self._insert([item])
@@ -315,7 +316,7 @@ class Backend:
         items = self.fetch()
         it = self._find(items, item_id)
         if self._tracking(it) != "count":
-            raise InventoryError(f'"{it["name"]}" is tracked by serial number or batch.')
+            raise InventoryError(f'"{it["name"]}" is tracked by serial number.')
         if it["qty"] + delta < 0:
             raise InventoryError(f'Only {it["qty"]} × "{it["name"]}" left.')
         it["qty"] += delta
@@ -324,14 +325,14 @@ class Backend:
                   it["qty"], note)
         return self._result(items)
 
-    def edit_item(self, item_id, name, type_, order_link=None):
+    def edit_item(self, item_id, name, type_, order_link=None, part_number=None):
         items = self.fetch()
         it = self._find(items, item_id)
         if any(i["name"].lower() == name.lower() and i["id"] != item_id for i in items):
             raise InventoryError(f'"{name}" already exists.')
         if it["units"] and tracking_of(dict(it, type=type_), self.types) != self._tracking(it):
             raise InventoryError(
-                f'"{it["name"]}" has serial numbers or batches recorded. Remove them before '
+                f'"{it["name"]}" has serial numbers recorded. Remove them before '
                 "switching to a type that is tracked differently.")
         diff = []
         if name != it["name"]:
@@ -341,6 +342,9 @@ class Backend:
         if order_link is not None and order_link != it.get("order_link", ""):
             diff.append("order link")
             it["order_link"] = order_link
+        if part_number is not None and part_number != it.get("part_number", ""):
+            diff.append(f'part number: {it.get("part_number") or "—"} → {part_number or "—"}')
+            it["part_number"] = part_number
         if not diff:
             return self._result(items)
         renamed = name != it["name"]
@@ -373,37 +377,32 @@ class Backend:
         self._log("remove", it["name"], f"-{it['qty']}", 0)
         return self._result(items)
 
-    # ── units (serial numbers and batches) ──
+    # ── serial-numbered units ──
 
-    def add_unit(self, item_id, serial, status="working", notes="", nickname="", qty=1):
+    def add_unit(self, item_id, serial, status="working", notes=""):
         items = self.fetch()
         it = self._find(items, item_id)
         mode = self._tracking(it)
         if mode == "count":
             raise InventoryError(f'"{it["name"]}" is counted, not tracked by serial number. '
                                  "Change its type first.")
-        self._check_unit(items, it, serial, nickname)
-        batch = mode == "batch"
-        unit = self._stamp({"id": str(uuid.uuid4()), "serial": serial,
-                            "nickname": nickname if batch else "", "qty": qty if batch else 1,
-                            "status": "" if batch else (status or "working"),
-                            "notes": notes, "loaned_to": ""})
+        self._check_unit(items, it, serial)
+        unit = self._stamp({"id": str(uuid.uuid4()), "serial": serial, "nickname": "", "qty": 1,
+                            "status": status or "working", "notes": notes, "loaned_to": ""})
         it["units"].append(unit)
         self._recount(it)
         self._insert_units(it, [unit])
         self._update(self._stamp(it))
-        self._log("add batch" if batch else "add unit", unit_label(it, unit),
-                  f"+{unit['qty']}" if batch else unit["status"], it["qty"])
+        self._log("add unit", unit_label(it, unit), unit["status"], it["qty"])
         return self._result(items)
 
     def update_unit(self, item_id, unit_id, **changes):
-        """changes: any of serial=, nickname=, qty=, status=, notes="""
+        """changes: any of serial=, status=, notes="""
         items = self.fetch()
         it = self._find(items, item_id)
         u = self._find_unit(it, unit_id)
-        if "serial" in changes or "nickname" in changes:
-            self._check_unit(items, it, changes.get("serial", u["serial"]),
-                             changes.get("nickname", u["nickname"]), unit_id)
+        if "serial" in changes:
+            self._check_unit(items, it, changes["serial"], unit_id)
         if changes.get("status", "loaned") != "loaned":           # no longer on loan
             changes.update(loaned_to="", loaned_at="", loaned_by="")
         elif changes.get("status") == "loaned" and u["status"] != "loaned":
@@ -459,48 +458,23 @@ class Backend:
                   it["qty"], note)
         return self._result(items)
 
-    def adjust_batch(self, item_id, unit_id, delta, note="", action=None):
+    # ── loans of counted items ──
+
+    def loan_stock(self, item_id, qty, loaned_to):
+        """Lend qty of a counted item: stock goes down, a loan is recorded."""
         items = self.fetch()
         it = self._find(items, item_id)
-        u = self._find_unit(it, unit_id)
-        if u["qty"] + delta < 0:
-            raise InventoryError(f'Only {u["qty"]} left in {unit_label(it, u)}.')
-        u["qty"] += delta
-        self._recount(it)
-        self._update_units(it, [self._stamp(u)])
-        self._update(self._stamp(it))
-        self._log(action or ("remove" if delta < 0 else "restock"), unit_label(it, u),
-                  f"{delta:+d}", it["qty"], note)
-        return self._result(items)
-
-    # ── loans of counted items and batches ──
-
-    def loan_stock(self, item_id, qty, loaned_to, unit_id=None):
-        """Lend qty of a counted item (or of batch unit_id): stock goes down, a loan is recorded."""
-        items = self.fetch()
-        it = self._find(items, item_id)
-        batch = ""
-        if unit_id:
-            u = self._find_unit(it, unit_id)
-            if u["qty"] < qty:
-                raise InventoryError(f'Only {u["qty"]} left in {unit_label(it, u)}.')
-            u["qty"] -= qty
-            batch = f'{u["nickname"]} · {u["serial"]}' if u["nickname"] else u["serial"]
-            self._recount(it)
-            self._update_units(it, [self._stamp(u)])
-        else:
-            if it["qty"] < qty:
-                raise InventoryError(f'Only {it["qty"]} × "{it["name"]}" left.')
-            it["qty"] -= qty
+        if it["qty"] < qty:
+            raise InventoryError(f'Only {it["qty"]} × "{it["name"]}" left.')
+        it["qty"] -= qty
         self._update(self._stamp(it))
         loan = {"id": str(uuid.uuid4()), "item_id": it["id"], "item": it["name"],
-                "unit_id": unit_id or "", "batch": batch, "qty": qty, "loaned_to": loaned_to,
+                "unit_id": "", "batch": "", "qty": qty, "loaned_to": loaned_to,
                 "status": "loaned", "loaned_at": _now(), "loaned_by": self.user,
                 "returned_at": "", "returned_by": ""}
         self.loans.append(loan)
         self._insert_loan(loan)
-        self._log("loan", f'{it["name"]} ({batch})' if batch else it["name"], f"-{qty}",
-                  it["qty"], loaned_to)
+        self._log("loan", it["name"], f"-{qty}", it["qty"], loaned_to)
         return self._result(items)
 
     def return_stock(self, loan_id, qty=None, note=""):
@@ -511,23 +485,13 @@ class Backend:
             raise InventoryError("That loan was already returned.")
         qty = ln["qty"] if qty is None else min(qty, ln["qty"])
         it = self._find(items, ln["item_id"])
-        if ln.get("unit_id"):
-            u = next((u for u in it["units"] if u["id"] == ln["unit_id"]), None)
-            if u is None:
-                raise InventoryError(f'The batch {ln["batch"]} no longer exists. Add it back under '
-                                     "Batches first, then return the loan.")
-            u["qty"] += qty
-            self._recount(it)
-            self._update_units(it, [self._stamp(u)])
-        else:
-            it["qty"] += qty
+        it["qty"] += qty
         self._update(self._stamp(it))
         ln["qty"] -= qty
         if ln["qty"] == 0:
             ln.update(status="returned", qty=qty, returned_at=_now(), returned_by=self.user)
         self._update_loans([ln])
-        label = f'{it["name"]} ({ln["batch"]})' if ln.get("batch") else it["name"]
-        self._log("return", label, f"+{qty} from {ln['loaned_to']}", it["qty"], note)
+        self._log("return", it["name"], f"+{qty} from {ln['loaned_to']}", it["qty"], note)
         return self._result(items)
 
     # ── orders ──
@@ -554,34 +518,17 @@ class Backend:
         self._log("order", it["name"], f"{qty} ordered", it["qty"], note)
         return self._result(items)
 
-    def receive_order(self, order_id, qty=None, unit_id=None, new_batch=None):
-        """Mark an order received and add its stock.
-
-        count items: qty is added. batch items: added to batch unit_id, or to a
-        new batch new_batch=(nickname, serial). serial items: no stock change;
-        the new units are added with their serial numbers afterwards.
-        """
+    def receive_order(self, order_id, qty=None):
+        """Mark an order received and add its stock. Counted items: qty is added.
+        Serial items: no stock change; the new units are added with their serial
+        numbers afterwards."""
         items = self.fetch()
         o = self._find_order(order_id)
         it = self._find(items, o["item_id"])
         qty = o["qty"] if qty is None else qty
         mode = self._tracking(it)
-        if mode == "count":
-            it["qty"] += qty
-        elif mode == "batch":
-            if new_batch:
-                nickname, serial = new_batch
-                self._check_unit(items, it, serial, nickname)
-                u = self._stamp({"id": str(uuid.uuid4()), "serial": serial, "nickname": nickname,
-                                 "qty": qty, "status": "", "notes": "", "loaned_to": ""})
-                it["units"].append(u)
-                self._insert_units(it, [u])
-            else:
-                u = self._stamp(self._find_unit(it, unit_id))
-                u["qty"] += qty
-                self._update_units(it, [u])
-            self._recount(it)
         if mode != "serial":
+            it["qty"] += qty
             self._update(self._stamp(it))
         o.update(status="received", qty=qty, received_at=_now(), received_by=self.user)
         self._update_orders([o])
@@ -594,6 +541,64 @@ class Backend:
         o.update(status="cancelled", received_at=_now(), received_by=self.user)
         self._update_orders([o])
         self._log("cancel order", o["item"], f'{o["qty"]} cancelled', "", o["note"])
+        return self._result(items)
+
+    # ── converting old batches ──
+
+    def migrate_batches(self):
+        """Turn each batch (pre-v2.0) into its own counted item named "<item> · <nickname>",
+        with the batch's serial number as its part number. Loans and open orders move with
+        them, the old items and batch rows are removed, and batch types become count-only."""
+        items = self.fetch()
+        batch_types = [t for t in self.types if t["tracking"] == LEGACY_BATCH]
+        if not batch_types:
+            return self._result(items)
+        parents = [i for i in items if self._tracking(i) == LEGACY_BATCH and i["units"]]
+        names = {i["name"].lower() for i in items}
+        made = {}                                       # old batch id → its new item
+        for it in parents:
+            for u in it["units"]:
+                base = f'{it["name"]} · {u.get("nickname") or u["serial"]}'
+                name = base if base.lower() not in names else f'{base} ({u["serial"]})'
+                names.add(name.lower())
+                made[u["id"]] = self._stamp({
+                    "id": str(uuid.uuid4()), "name": name, "type": it.get("type", ""),
+                    "part_number": u["serial"], "qty": _to_int(u["qty"]),
+                    "order_link": it.get("order_link", ""), "units": []})
+        new_items = list(made.values())
+        if new_items:                                   # added at the bottom: old rows keep their place
+            items.extend(new_items)
+            self._insert(new_items)
+
+        moved = []
+        for ln in self.loans:
+            if ln.get("unit_id") in made:
+                new = made[ln["unit_id"]]
+                ln.update(item_id=new["id"], item=new["name"], unit_id="", batch="")
+                moved.append(ln)
+        if moved:
+            self._update_loans(moved)
+        moved = []
+        for o in self.orders:
+            parent = next((p for p in parents if p["id"] == o["item_id"]), None)
+            if parent and o["status"] == "ordered":
+                new = made[parent["units"][0]["id"]]
+                o.update(item_id=new["id"], item=new["name"])
+                moved.append(o)
+        if moved:
+            self._update_orders(moved)
+
+        self._delete_units([u for p in parents for u in p["units"]])
+        rows = getattr(self, "_rows", {})
+        for p in sorted(parents, key=lambda p: rows.get(p["id"], 0), reverse=True):   # bottom-up
+            items.remove(p)
+            self._delete(p)
+        for t in batch_types:
+            t["tracking"] = "count"
+            self._update_type(t)
+        for new in new_items:
+            self._log("convert batch", new["name"], f'+{new["qty"]}', new["qty"],
+                      f'from batches; part number {new["part_number"]}')
         return self._result(items)
 
     def upload(self, local_items, local_types=(), local_orders=(), local_loans=()):
@@ -610,7 +615,7 @@ class Backend:
                 continue
             it = {"id": i.get("id") or str(uuid.uuid4()), "name": i["name"],
                   "type": i.get("type", ""), "qty": _to_int(i["qty"]),
-                  "order_link": i.get("order_link", ""),
+                  "order_link": i.get("order_link", ""), "part_number": i.get("part_number", ""),
                   "units": [dict(u) for u in i.get("units", [])]}
             self._recount(it)
             new.append(self._stamp(it))
@@ -651,7 +656,7 @@ class LocalBackend(Backend):
         save_cache(self._data)
 
     _insert = _update = _delete = _save
-    _insert_units = _update_units = _delete_units = _insert_type = _save
+    _insert_units = _update_units = _delete_units = _insert_type = _update_type = _save
     _insert_order = _update_orders = _insert_loan = _update_loans = _save
 
     def _read_log(self):
@@ -675,7 +680,7 @@ class LocalBackend(Backend):
 
 class SheetsBackend(Backend):
     """Uses tabs "Inventory" (one row per item), "Units" (one row per serial-
-    numbered unit or batch), "Types" (item types) and "Log" (history).
+    numbered unit), "Types" (item types) and "Log" (history).
 
     Columns are found by header name, so they can be reordered in the sheet,
     and rows typed in by hand get their ids filled in on fetch.
@@ -752,13 +757,14 @@ class SheetsBackend(Backend):
         def cells(row, cols):
             return {h: (row[i - 1].strip() if i <= len(row) else "") for h, i in cols.items()}
 
-        self.types = []
-        for row in type_vals[1:]:
+        self.types, self._type_rows = [], {}
+        for r, row in enumerate(type_vals[1:], start=2):
             cell = cells(row, self._type_cols)
             if cell["name"] and not any(t["name"].lower() == cell["name"].lower() for t in self.types):
                 tracking = cell["tracking"].lower()
-                self.types.append({"name": cell["name"],
-                                   "tracking": tracking if tracking in TRACKING else "count"})
+                ok = tracking in TRACKING or tracking == LEGACY_BATCH
+                self.types.append({"name": cell["name"], "tracking": tracking if ok else "count"})
+                self._type_rows[cell["name"].lower()] = r
 
         for r, row in enumerate(inv_vals[1:], start=2):
             cell = cells(row, c)
@@ -769,6 +775,7 @@ class SheetsBackend(Backend):
                 item_id = str(uuid.uuid4())
                 fixes.append({"range": rowcol_to_a1(r, c["id"]), "values": [[item_id]]})
             items.append({"id": item_id, "name": cell["name"], "type": cell["type"],
+                          "part_number": cell["part_number"],
                           "qty": _to_int(cell["qty"]), "units": [], "order_link": cell["order_link"],
                           "updated_at": cell["updated_at"], "updated_by": cell["updated_by"]})
             self._rows[item_id] = r
@@ -869,7 +876,7 @@ class SheetsBackend(Backend):
         r = self._rows[item["id"]]
         self.inv.batch_update(
             [{"range": rowcol_to_a1(r, self._cols[h]), "values": [[item.get(h, "")]]}
-             for h in ("name", "type", "qty", "order_link", "updated_at", "updated_by")],
+             for h in ("name", "type", "part_number", "qty", "order_link", "updated_at", "updated_by")],
             value_input_option="RAW")
 
     def _delete(self, item):
@@ -918,6 +925,12 @@ class SheetsBackend(Backend):
               "values": [[ln.get(h, "")]]}
              for ln in loans for h in LOAN_HEADERS[2:]],
             value_input_option="RAW")
+
+    def _update_type(self, t):
+        from gspread.utils import rowcol_to_a1
+        r = self._type_rows.get(t["name"].lower())
+        if r:
+            self.types_ws.update([[t["tracking"]]], rowcol_to_a1(r, self._type_cols["tracking"]))
 
     def _insert_type(self, t):
         self.types_ws.append_row(self._as_row(self._type_cols, t),
