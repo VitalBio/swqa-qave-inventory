@@ -14,6 +14,9 @@ Updates now come to you.
 - The pop-up waits until you've closed any window you're working in, so it never interrupts an edit.
 - **What's new:** the first time a new version opens, it shows what changed.
 
+### How to update
+- **On 2.0.0 or earlier:** click **⬆ Update** in the sidebar once. From 2.1.0 on, new versions pop up by themselves.
+
 ## v2.0.0
 
 A complete redesign of Qave Inventory: a clearer layout, a dashboard, and everything about an item in one place.
