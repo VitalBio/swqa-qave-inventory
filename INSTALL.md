@@ -1,4 +1,4 @@
-# Install Qave Inventory on your Mac
+# Install The Armoury on your Mac
 
 Setup takes about 2 minutes. You'll need a Mac with Apple Silicon (M1 or newer), which is
 any Mac from late 2020 onwards. To check, open the  Apple menu → **About This Mac** and
@@ -13,9 +13,9 @@ look for **Chip: Apple M…**.
    curl -fsSL https://raw.githubusercontent.com/VitalBio/swqa-qave-inventory/main/install.sh | bash
    ```
 
-3. When it says **✓ Installed**, Qave Inventory opens automatically. You can close Terminal.
+3. When it says **✓ Installed**, The Armoury opens automatically. You can close Terminal.
 
-From now on, open it like any other app: press **⌘ Space**, type `Qave`, and press
+From now on, open it like any other app: press **⌘ Space**, type `Armoury`, and press
 **Return**. You'll also find it in Launchpad and your Applications folder.
 
 > **To update:** when a new version is out, a blue **⬆ Update to v…** button appears at the
@@ -30,7 +30,7 @@ until you finish this step.
 1. Ask **Shiv** for two things:
    - the **Google Sheet link**
    - the **key file**, a small `.json` file
-2. In Qave Inventory, click **⚙ Settings**.
+2. In The Armoury, click **⚙ Settings**.
 3. Paste the link into **Google Sheet link**.
 4. Click **Choose key file…** and pick the `.json` file Shiv sent you.
 5. Check that **Your name** is right. It's shown next to every change you make.
@@ -49,12 +49,12 @@ The inventory loads, and the bottom-right corner shows **● Google Sheets · sy
 <summary><b>Download it instead of using Terminal</b></summary>
 
 1. Go to the [latest release](https://github.com/VitalBio/swqa-qave-inventory/releases/latest)
-   and download **Qave-Inventory-mac.zip**.
-2. Double-click the zip, then drag **Qave Inventory** into your **Applications** folder.
+   and download **The-Armoury-mac.zip**.
+2. Double-click the zip, then drag **The Armoury** into your **Applications** folder.
 3. Open it. macOS warns that it *"can't be opened"* or that *Apple could not verify it*,
    because the app isn't registered with Apple. Click **Done**.
 4. Open **System Settings → Privacy & Security**, scroll down to
-   *"Qave Inventory was blocked…"*, click **Open Anyway**, and enter your Mac password.
+   *"The Armoury was blocked…"*, click **Open Anyway**, and enter your Mac password.
 
 You only need to do this once. The Terminal method above skips this warning.
 
@@ -75,7 +75,7 @@ Python 3: download the code, then run `./scripts/build_mac.sh --install` in Term
 | "Couldn't connect to Google Sheets" | Check your internet connection. Then open ⚙ Settings and check the link and key file. |
 | "No permission to open the Google Sheet" | Tell Shiv. The sheet needs to be shared with the key's service account. |
 | App won't open after downloading the zip | Follow step 4 of *Download it instead of using Terminal* above. |
-| Want to uninstall | Drag **Qave Inventory** from Applications to the Trash. To also remove its settings, delete `~/Library/Application Support/QaveInventory`. |
+| Want to uninstall | Drag **The Armoury** from Applications to the Trash. To also remove its settings, delete `~/Library/Application Support/QaveInventory`. |
 
 ## Slack stock summary
 

@@ -1,5 +1,5 @@
 """
-Qave Inventory — a desktop inventory tracker backed by a shared Google Sheet.
+The Armoury — a desktop inventory tracker backed by a shared Google Sheet.
 
 Run from source (from the repo root):
     pip install -r requirements.txt

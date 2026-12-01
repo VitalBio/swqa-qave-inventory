@@ -1,4 +1,4 @@
-# Qave Inventory
+# The Armoury
 
 A small desktop app for tracking stock: add items, check them out, restock, and see
 what's running low. Data can live on your computer or in a **shared Google Sheet**,
@@ -49,7 +49,7 @@ including how to connect to the shared sheet.
 
 ### Building it yourself
 
-`./scripts/build_mac.sh --install` builds `Qave Inventory.app` from source and copies it to
+`./scripts/build_mac.sh --install` builds `The Armoury.app` from source and copies it to
 `/Applications`. Drop `--install` to only build into `dist/`.
 
 To publish a new version for everyone, bump `APP_VERSION` in `src/app_info.py`,
@@ -57,7 +57,7 @@ commit, and push a matching tag (e.g. `v2.0.0`). GitHub Actions checks that the 
 builds the app, and attaches it to a GitHub Release, which the install line downloads.
 
 **Windows:** run `scripts\build_windows.bat` on a Windows PC with Python 3. The app ends up in
-`dist\Qave Inventory\Qave Inventory.exe`.
+`dist\The Armoury\The Armoury.exe`.
 
 **Run from source (for development):**
 

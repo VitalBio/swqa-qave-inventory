@@ -90,8 +90,8 @@ class UpdateDialog(QDialog):
         root.setContentsMargins(22, 20, 22, 16)
         root.setSpacing(10)
 
-        title = QLabel(f"Qave Inventory {tag} is available" if offering
-                       else f"Qave Inventory was updated to v{APP_VERSION}")
+        title = QLabel(f"The Armoury {tag} is available" if offering
+                       else f"The Armoury was updated to v{APP_VERSION}")
         title.setStyleSheet("font-size:17px; font-weight:600;")
         root.addWidget(title)
         sub = QLabel(f"You have v{APP_VERSION}. Updating takes about a minute: the app closes, "

@@ -81,7 +81,7 @@ class SettingsPage(QWidget):
         # about
         about = Card("About")
         ab = QHBoxLayout()
-        ab.addWidget(QLabel(f"<b>Qave Inventory</b> v{APP_VERSION}"), 1)
+        ab.addWidget(QLabel(f"<b>The Armoury</b> v{APP_VERSION}"), 1)
         check = QPushButton("Check for updates")
         check.clicked.connect(lambda: win._check_for_update(manual=True))
         releases = QPushButton("Release notes ↗")

@@ -1,5 +1,5 @@
 """
-Data layer for Qave Inventory.
+Data layer for The Armoury.
 
 Two interchangeable backends share the same operations:
   • LocalBackend  – a JSON file in the app's data folder (no setup needed)

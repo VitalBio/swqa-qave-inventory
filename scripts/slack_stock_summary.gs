@@ -1,5 +1,5 @@
 /**
- * Qave Inventory → Slack stock summary.
+ * The Armoury → Slack stock summary.
  *
  * Runs inside the inventory Google Sheet (Extensions → Apps Script) and posts what's
  * low or out of stock to a Slack channel on weekdays: morning, midday and end of day.
@@ -74,7 +74,7 @@ function postStockSummary(force) {
     text = `📦 *${when} stock check*` + part("🔴 Out of stock", out) + part("🟡 Low", low)
          + part("🔧 Needs repair", repair) + `\n\n<${SpreadsheetApp.getActive().getUrl()}|Open the sheet>`;
   }
-  send(text, `Qave Inventory: ${when.toLowerCase()} stock check`);
+  send(text, `The Armoury: ${when.toLowerCase()} stock check`);
 }
 
 function rows(tab) {

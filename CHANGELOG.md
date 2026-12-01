@@ -1,7 +1,19 @@
 # Changelog
 
-What changed in each version of Qave Inventory. The release build copies the section
+What changed in each version of The Armoury (called Qave Inventory before 2.2.0). The release build copies the section
 for its version onto the GitHub release, so add a section here before tagging.
+
+## v2.2.0
+
+Qave Inventory is now **The Armoury**.
+
+### New name
+- The app, its window and its Dock icon are now called **The Armoury**. To open it, press **⌘ Space** and type `Armoury`.
+- Updating replaces the old **Qave Inventory** app, so you won't end up with two. If you kept it in your Dock, remove the old icon and drag **The Armoury** there from Applications.
+- Nothing else changes: your settings, the shared sheet and all the inventory data stay as they are.
+
+### Slack stock summary
+- What's low, out of stock or needs repair is posted to Slack on weekdays at about 8:00, 12:00 and 17:00. It runs from the shared sheet, so it works even when nobody has the app open.
 
 ## v2.1.0
 
