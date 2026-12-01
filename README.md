@@ -20,8 +20,8 @@ The app has a sidebar with six pages:
 - **Loans**: everything checked out, grouped by place, with how long it's been out
 - **Orders**: open, received and cancelled orders, with links to reorder
 - **Activity**: the full change log, searchable and filterable
-- **Settings**: the Google Sheet connection, your name, the low-stock alert level, item
-  types, and updates
+- **Settings**: the Google Sheet connection, your name, the default low-stock alert level,
+  item types, and updates
 
 How items are tracked:
 
@@ -114,6 +114,14 @@ To add a type, pick **+ New type…** at the bottom of any Type dropdown (or **S
 Item types**), then name it and choose how it's tracked. It's saved to the sheet's **Types** tab, so everyone gets it. To
 rename or delete a type, edit the Types tab directly.
 
+### Low-stock alerts
+
+Counted items show as **Low** at or below the alert level in **Settings** (3 by default).
+Any item can have its own level instead: click **Edit** in its panel and set **Low-stock
+alert at**, or leave it at **Default** to follow Settings. Serial items (e.g. test benches) have no
+alert unless you set one; with one, they show as Low when that many units or fewer are
+available (not loaned, broken or in repairs).
+
 For serial items, the quantity is the number of units. Select the item on the Stock page and
 click **Serial numbers…** in its panel (or double-click it) to add, edit, or remove them. You
 can also change a unit's status straight from its dropdown. To change an item's name, type,
@@ -162,8 +170,10 @@ all. From there you can:
 
 **Inventory** tab: one row per item
 
-| id | name | type | part_number | qty | order_link | updated_at | updated_by |
-|----|------|------|-------------|-----|------------|------------|------------|
+| id | name | type | part_number | qty | alert_at | order_link | updated_at | updated_by |
+|----|------|------|-------------|-----|----------|------------|------------|------------|
+
+`alert_at` is the item's own low-stock alert level; leave it blank to use the default.
 
 **Units** tab: one row per serial-numbered unit (`nickname` and `qty` are left over from batches)
 

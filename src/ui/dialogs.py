@@ -85,6 +85,28 @@ class TypeCombo(QComboBox):
             self._last = self.itemData(index) or ""
 
 
+class AlertSpin(QSpinBox):
+    """An item's low-stock alert: a number, or (at the bottom of the range) "use the default"."""
+
+    def __init__(self, win, type_name, value=""):
+        super().__init__()
+        self.win = win
+        self.setRange(-1, 999999)
+        self.setMinimumWidth(170)
+        self.set_type(type_name)
+        self.setValue(-1 if value == "" else int(value))
+
+    def set_type(self, type_name):
+        serial = store.tracking_of({"type": type_name}, self.win.types) == "serial"
+        self.setSpecialValueText("No alert" if serial else f'Default ({self.win.cfg["low_stock"]})')
+        self.setToolTip("Serial items: show as Low when this many units or fewer are available."
+                        if serial else "Show as Low at or below this quantity. "
+                                       "Leave at Default to use the level in Settings.")
+
+    def alert(self):
+        return "" if self.value() < 0 else self.value()
+
+
 class ItemDialog(QDialog):
     """Edit an item's name, type, part number and order link."""
 
@@ -96,10 +118,12 @@ class ItemDialog(QDialog):
         self.type = TypeCombo(win, it.get("type", ""))
         self.part = QLineEdit(it.get("part_number", ""))
         self.part.setPlaceholderText("Optional, e.g. 1001033-01E")
+        self.alert = AlertSpin(win, it.get("type", ""), store.alert_value(it.get("alert_at")))
+        self.type.currentIndexChanged.connect(lambda *_: self.alert.set_type(self.type.type_name()))
         self.link = QLineEdit(it.get("order_link", ""))
         self.link.setPlaceholderText("Optional: where to order more")
         _form_dialog(self, [("Name", self.name), ("Type", self.type), ("Part number", self.part),
-                            ("Order link", self.link)], "Save")
+                            ("Low-stock alert at", self.alert), ("Order link", self.link)], "Save")
 
     def accept(self):
         if not self.name.text().strip():
@@ -109,7 +133,7 @@ class ItemDialog(QDialog):
 
     def values(self):
         return (self.name.text().strip(), self.type.type_name(), self.part.text().strip(),
-                self.link.text().strip())
+                self.link.text().strip(), self.alert.alert())
 
 
 class NewItemDialog(QDialog):
@@ -131,15 +155,19 @@ class NewItemDialog(QDialog):
         self.link = QLineEdit()
         self.link.setPlaceholderText("Optional: where to order more")
         self.hint = _hint("You'll add each unit's serial number next.")
+        self.alert = AlertSpin(win, "")
         self.type.currentIndexChanged.connect(self._type_changed)
         _form_dialog(self, [("Name", self.name), ("Type", self.type), ("Part number", self.part),
-                            ("Quantity", self.qty), ("", self.hint), ("Order link", self.link)], "Add item")
+                            ("Quantity", self.qty), ("", self.hint), ("Low-stock alert at", self.alert),
+                            ("Order link", self.link)], "Add item")
         self._type_changed()
 
     def _type_changed(self, *_):
         serial = store.tracking_of({"type": self.type.type_name()}, self.win.types) == "serial"
         self.qty.setEnabled(not serial)
         self.hint.setVisible(serial)
+        if hasattr(self, "alert"):
+            self.alert.set_type(self.type.type_name())
 
     def accept(self):
         if not self.name.text().strip():
@@ -149,7 +177,7 @@ class NewItemDialog(QDialog):
 
     def values(self):
         return (self.name.text().strip(), self.type.type_name(), self.qty.value(),
-                self.part.text().strip(), self.link.text().strip())
+                self.part.text().strip(), self.link.text().strip(), self.alert.alert())
 
 
 # ── serial numbers ────────────────────────────────────────────────────────────

@@ -138,34 +138,49 @@ class MainWindow(QMainWindow):
     def _mode(self, it):
         return store.tracking_of(it, self.types)
 
-    def _level(self, it):
-        """0 = out / none working, 1 = low / some broken, 2 = ok (also the sort order)."""
-        if self._mode(it) == "serial":
-            statuses = [u["status"] for u in it["units"]]
-            if "working" not in statuses: return 0
-            return 1 if any(s in ("broken", "in repairs") for s in statuses) else 2
-        if it["qty"] == 0: return 0
-        if it["qty"] <= self.cfg["low_stock"]: return 1
-        return 2
+    def _alert_at(self, it):
+        """(level, is the item's own): the item's low-stock alert, or the default from Settings.
+        Serial items have no default alert — only one set on the item itself."""
+        own = store.alert_value(it.get("alert_at"))
+        if own != "":
+            return own, True
+        return (None if self._mode(it) == "serial" else self.cfg["low_stock"]), False
 
     def _kind(self, it):
-        """"out", "low" (counted items), "repair" (serial units broken or in repairs), or "ok"."""
-        level = self._level(it)
-        if level == 0:
+        """"out", "low", "repair" (serial units broken or in repairs), or "ok"."""
+        alert, _ = self._alert_at(it)
+        if self._mode(it) == "serial":
+            statuses = [u["status"] for u in it["units"]]
+            if "working" not in statuses:
+                return "out"
+            if any(s in ("broken", "in repairs") for s in statuses):
+                return "repair"
+            available = sum(s in store.LOANABLE for s in statuses)
+            return "low" if alert is not None and available <= alert else "ok"
+        if it["qty"] == 0:
             return "out"
-        if level == 1:
-            return "repair" if self._mode(it) == "serial" else "low"
-        return "ok"
+        return "low" if it["qty"] <= alert else "ok"
+
+    def _level(self, it):
+        """0 = out / none working, 1 = low / needs repair, 2 = ok (also the sort order)."""
+        return {"out": 0, "low": 1, "repair": 1}.get(self._kind(it), 2)
 
     def _status(self, it):
         """(short label for a pill, longer description)"""
-        mode, level = self._mode(it), self._level(it)
-        if mode == "serial":
+        kind = self._kind(it)
+        alert, own = self._alert_at(it)
+        at = f"alert at {alert}" + ("" if own else " (default)") if alert is not None else ""
+        if self._mode(it) == "serial":
             if not it["units"]:
                 return "No units", "No serial numbers yet"
-            return ["None working", "Needs repair", "Healthy"][level], _unit_summary(it["units"])
-        label = ["Out of stock", "Low", "Healthy"][level]
-        detail = ["Out of stock", f"At or below {self.cfg['low_stock']}", "In stock"][level]
+            label = {"out": "None working", "repair": "Needs repair", "low": "Low"}.get(kind, "Healthy")
+            available = sum(u["status"] in store.LOANABLE for u in it["units"])
+            detail = _unit_summary(it["units"])
+            if kind == "low":
+                detail = f"{available} available · {at} · {detail}"
+            return label, detail
+        label = {"out": "Out of stock", "low": "Low"}.get(kind, "Healthy")
+        detail = {"out": "Out of stock", "low": f"{it['qty']} left · {at}"}.get(kind, f"In stock · {at}")
         return label, detail
 
     def _open_loans_for(self, it):
@@ -428,7 +443,7 @@ class MainWindow(QMainWindow):
         dlg = NewItemDialog(self)
         if dlg.exec_() != QDialog.Accepted:
             return
-        name, type_, qty, part, link = dlg.values()
+        name, type_, qty, part, link, alert = dlg.values()
         serial = store.tracking_of({"type": type_}, self.types) == "serial"
         if any(i["name"].lower() == name.lower() for i in self.items):
             QMessageBox.warning(self, "Duplicate", f'"{name}" already exists.')
@@ -444,7 +459,8 @@ class MainWindow(QMainWindow):
                 self.open_units(it)
 
         msg = f'Added "{name}".' if serial else f'Added "{name}" ×{qty}.'
-        self._do(lambda: self.backend.add(name, 0 if serial else qty, type_, part, link), msg, then=after)
+        self._do(lambda: self.backend.add(name, 0 if serial else qty, type_, part, link, alert), msg,
+                 then=after)
 
     def checkout(self, it):
         """Check out = lend. Always asks where it's going; shows up under Loans."""
@@ -544,7 +560,7 @@ class MainWindow(QMainWindow):
     def edit(self, it):
         dlg = ItemDialog(self, it)
         if dlg.exec_() != QDialog.Accepted: return
-        name, type_, part, link = dlg.values()
+        name, type_, part, link, alert = dlg.values()
         old_mode = self._mode(it)
         new_mode = store.tracking_of(dict(it, type=type_), self.types)
         if new_mode != old_mode:
@@ -563,7 +579,8 @@ class MainWindow(QMainWindow):
         item_id = it["id"]
         then = (lambda d: self.open_units(self.item(item_id))) \
             if new_mode != old_mode and new_mode == "serial" else None
-        self._do(lambda: self.backend.edit_item(item_id, name, type_, link, part), f'Saved "{name}".', then=then)
+        self._do(lambda: self.backend.edit_item(item_id, name, type_, link, part, alert), f'Saved "{name}".',
+                 then=then)
 
     def delete_item(self, it):
         reply = QMessageBox.question(self, "Delete item",

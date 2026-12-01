@@ -280,10 +280,13 @@ class OverviewPage(QWidget):
         if it is None:
             self.chart.set_series([], empty="Add an item to see its history here.")
             return
-        counted = win._mode(it) != "serial"
-        self.legend_alert.setVisible(counted)
-        self.chart.set_series(history(win, it), win.cfg["low_stock"] if counted else None,
-                              empty=f'No changes recorded for {it["name"]} yet.')
+        alert, own = win._alert_at(it)
+        if win._mode(it) == "serial":
+            alert = None                      # the history counts all units; the alert counts available ones
+        self.legend_alert.setVisible(alert is not None)
+        self.legend_alert.setText(f'<span style="color:{AMBER};">╍╍</span>  Low-stock alert'
+                                  + ("" if own else " (default)"))
+        self.chart.set_series(history(win, it), alert, empty=f'No changes recorded for {it["name"]} yet.')
 
     def _fill_attention(self, loans, open_orders):
         win = self.win
@@ -293,18 +296,17 @@ class OverviewPage(QWidget):
                 w.deleteLater()
         rows = []
         for it in sorted(win.items, key=lambda i: (win._level(i), _natural(i["name"]))):
-            level, mode = win._level(it), win._mode(it)
-            if mode == "serial":
+            kind, mode = win._kind(it), win._mode(it)
+            if kind == "repair":
                 bad = [u for u in it["units"] if u["status"] in ("broken", "in repairs")]
-                if bad:
-                    rows.append(("⚙", AMBER, it["name"],
-                                 ", ".join(f'{u["serial"]} {u["status"]}' for u in bad[:3]),
-                                 "Open", lambda _=0, it=it: win.open_units(it)))
-                continue
-            if level < 2 and not win._open_orders_for(it):
-                glyph, color = ("!", RED) if level == 0 else ("↓", AMBER)
-                sub = ("Out of stock" if level == 0 else f'{it["qty"]} left · alert at {win.cfg["low_stock"]}')
-                rows.append((glyph, color, it["name"], sub, "Order", lambda _=0, it=it: win.order(it)))
+                rows.append(("⚙", AMBER, it["name"], ", ".join(f'{u["serial"]} {u["status"]}' for u in bad[:3]),
+                             "Open", lambda _=0, it=it: win.open_units(it)))
+            elif kind in ("low", "out") and not win._open_orders_for(it):
+                if mode == "serial" and kind == "out":
+                    continue                          # no working units: out on loan, or none added yet
+                glyph, color = ("!", RED) if kind == "out" else ("↓", AMBER)
+                rows.append((glyph, color, it["name"], win._status(it)[1], "Order",
+                             lambda _=0, it=it: win.order(it)))
         for r in loans:
             days = _days_since(r["since"])
             if days > LONG_LOAN_DAYS:

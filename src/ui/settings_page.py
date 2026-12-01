@@ -64,7 +64,8 @@ class SettingsPage(QWidget):
         pf.addRow("Your name", self.user)
         pf.addRow("", _hint("Shown next to every change you make."))
         pf.addRow("Low-stock alert at", self.low)
-        pf.addRow("", _hint("Counted items at or below this quantity show as Low."))
+        pf.addRow("", _hint("The default: counted items at or below this quantity show as Low. Any item "
+                            "can have its own level instead (Edit → Low-stock alert at)."))
         prefs.body.addLayout(pf)
 
         # types

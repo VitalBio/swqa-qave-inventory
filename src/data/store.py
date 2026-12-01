@@ -31,7 +31,8 @@ from datetime import datetime
 APP_NAME = "QaveInventory"
 TIME_FMT = "%Y-%m-%d %H:%M"
 
-INV_HEADERS  = ["id", "name", "type", "part_number", "qty", "order_link", "updated_at", "updated_by"]
+INV_HEADERS  = ["id", "name", "type", "part_number", "qty", "alert_at", "order_link", "updated_at",
+                "updated_by"]
 UNIT_HEADERS = ["id", "item_id", "item", "nickname", "serial", "qty", "status", "notes",
                 "loaned_to", "loaned_at", "loaned_by", "updated_at", "updated_by"]
 TYPE_HEADERS = ["name", "tracking"]
@@ -103,6 +104,7 @@ def load_cache():
         i.setdefault("type", "")
         i.setdefault("order_link", "")
         i.setdefault("part_number", "")
+        i["alert_at"] = alert_value(i.get("alert_at"))
         for u in i.setdefault("units", []):
             for k, v in (("nickname", ""), ("qty", 1), ("status", "working"),
                          ("notes", ""), ("loaned_to", ""), ("loaned_at", ""), ("loaned_by", "")):
@@ -185,6 +187,11 @@ def _to_int(text):
         return max(0, int(float(str(text).replace(",", "").strip() or 0)))
     except ValueError:
         return 0
+
+def alert_value(v):
+    """An item's own low-stock alert level as an int, or "" for "use the default"."""
+    text = str(v if v is not None else "").strip()
+    return int(float(text)) if text.replace(".", "", 1).isdigit() else ""
 
 def needs_batch_migration(data):
     """True while any type still tracks batches (data from before v2.0)."""
@@ -300,12 +307,12 @@ class Backend:
 
     # ── items ──
 
-    def add(self, name, qty, type_="", part_number="", order_link=""):
+    def add(self, name, qty, type_="", part_number="", order_link="", alert_at=""):
         items = self.fetch()
         if any(i["name"].lower() == name.lower() for i in items):
             raise InventoryError(f'"{name}" already exists.')
         item = {"id": str(uuid.uuid4()), "name": name, "type": type_, "part_number": part_number,
-                "qty": qty, "order_link": order_link, "units": []}
+                "qty": qty, "alert_at": alert_value(alert_at), "order_link": order_link, "units": []}
         self._recount(item)
         items.append(self._stamp(item))
         self._insert([item])
@@ -325,7 +332,7 @@ class Backend:
                   it["qty"], note)
         return self._result(items)
 
-    def edit_item(self, item_id, name, type_, order_link=None, part_number=None):
+    def edit_item(self, item_id, name, type_, order_link=None, part_number=None, alert_at=None):
         items = self.fetch()
         it = self._find(items, item_id)
         if any(i["name"].lower() == name.lower() and i["id"] != item_id for i in items):
@@ -345,6 +352,11 @@ class Backend:
         if part_number is not None and part_number != it.get("part_number", ""):
             diff.append(f'part number: {it.get("part_number") or "—"} → {part_number or "—"}')
             it["part_number"] = part_number
+        if alert_at is not None and alert_value(alert_at) != alert_value(it.get("alert_at")):
+            new = alert_value(alert_at)
+            diff.append(f'alert at: {it.get("alert_at") if it.get("alert_at") != "" else "default"} → '
+                        f'{new if new != "" else "default"}')
+            it["alert_at"] = new
         if not diff:
             return self._result(items)
         renamed = name != it["name"]
@@ -563,7 +575,7 @@ class Backend:
                 names.add(name.lower())
                 made[u["id"]] = self._stamp({
                     "id": str(uuid.uuid4()), "name": name, "type": it.get("type", ""),
-                    "part_number": u["serial"], "qty": _to_int(u["qty"]),
+                    "part_number": u["serial"], "qty": _to_int(u["qty"]), "alert_at": "",
                     "order_link": it.get("order_link", ""), "units": []})
         new_items = list(made.values())
         if new_items:                                   # added at the bottom: old rows keep their place
@@ -616,6 +628,7 @@ class Backend:
             it = {"id": i.get("id") or str(uuid.uuid4()), "name": i["name"],
                   "type": i.get("type", ""), "qty": _to_int(i["qty"]),
                   "order_link": i.get("order_link", ""), "part_number": i.get("part_number", ""),
+                  "alert_at": alert_value(i.get("alert_at")),
                   "units": [dict(u) for u in i.get("units", [])]}
             self._recount(it)
             new.append(self._stamp(it))
@@ -775,7 +788,7 @@ class SheetsBackend(Backend):
                 item_id = str(uuid.uuid4())
                 fixes.append({"range": rowcol_to_a1(r, c["id"]), "values": [[item_id]]})
             items.append({"id": item_id, "name": cell["name"], "type": cell["type"],
-                          "part_number": cell["part_number"],
+                          "part_number": cell["part_number"], "alert_at": alert_value(cell["alert_at"]),
                           "qty": _to_int(cell["qty"]), "units": [], "order_link": cell["order_link"],
                           "updated_at": cell["updated_at"], "updated_by": cell["updated_by"]})
             self._rows[item_id] = r
@@ -876,7 +889,8 @@ class SheetsBackend(Backend):
         r = self._rows[item["id"]]
         self.inv.batch_update(
             [{"range": rowcol_to_a1(r, self._cols[h]), "values": [[item.get(h, "")]]}
-             for h in ("name", "type", "part_number", "qty", "order_link", "updated_at", "updated_by")],
+             for h in ("name", "type", "part_number", "qty", "alert_at", "order_link", "updated_at",
+                       "updated_by")],
             value_input_option="RAW")
 
     def _delete(self, item):
