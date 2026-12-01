@@ -18,8 +18,8 @@ look for **Chip: Apple M…**.
 From now on, open it like any other app: press **⌘ Space**, type `Qave`, and press
 **Return**. You'll also find it in Launchpad and your Applications folder.
 
-> **To update:** when a new version is out, a blue **⬆ Update to v…** button appears in the
-> bottom bar of the app. Click it and the app updates and reopens by itself. (Running the
+> **To update:** when a new version is out, a blue **⬆ Update to v…** button appears at the
+> bottom of the app's sidebar. Click it and the app updates and reopens by itself. (Running the
 > install line again works too.)
 
 ## Step 2: Connect to the shared inventory
@@ -64,7 +64,7 @@ You only need to do this once. The Terminal method above skips this warning.
 <summary><b>Intel Mac</b></summary>
 
 The ready-made app only runs on Apple Silicon. On an Intel Mac, build it yourself with
-Python 3: download the code, then run `./build_mac.sh --install` in Terminal from that folder.
+Python 3: download the code, then run `./scripts/build_mac.sh --install` in Terminal from that folder.
 
 </details>
 
@@ -81,20 +81,20 @@ Python 3: download the code, then run `./build_mac.sh --install` in Terminal fro
 
 ### For Shiv: publishing a new version
 
-1. In `qave_inventory.py`, bump the version near the top:
+1. In `src/app_info.py`, bump the version:
 
    ```python
-   APP_VERSION = "1.0.3"
+   APP_VERSION = "2.0.1"
    ```
 
 2. Commit that change, push it to `main`, then push a matching tag:
 
    ```bash
-   git tag v1.0.3
+   git tag v2.0.1
    ```
 
    ```bash
-   git push origin v1.0.3
+   git push origin v2.0.1
    ```
 
 GitHub builds and publishes the app in about 3 minutes. If the tag doesn't match

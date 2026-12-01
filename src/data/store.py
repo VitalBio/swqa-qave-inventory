@@ -47,6 +47,7 @@ DEFAULT_TYPES = [{"name": "Test Bench",  "tracking": "serial"},
                  {"name": "Cables",      "tracking": "count"},
                  {"name": "Disc",        "tracking": "batch"}]
 STATUSES  = ["working", "loaned", "broken", "in repairs", "dormant"]
+LOG_KEEP  = 2000                           # change-log entries kept in memory for history and charts
 LOANABLE  = ("working", "dormant")       # statuses a unit can be checked out from
 
 
@@ -103,7 +104,8 @@ def load_cache():
                          ("notes", ""), ("loaned_to", ""), ("loaned_at", ""), ("loaned_by", "")):
                 u.setdefault(k, v)
     return {"items": items, "types": raw.get("types") or [dict(t) for t in DEFAULT_TYPES],
-            "orders": raw.get("orders", []), "loans": raw.get("loans", [])}
+            "orders": raw.get("orders", []), "loans": raw.get("loans", []),
+            "log": raw.get("log", [])}
 
 def save_cache(data):
     _write_json(CACHE_FILE, data)
@@ -204,6 +206,7 @@ class Backend:
         self.types = [dict(t) for t in DEFAULT_TYPES]
         self.orders = []
         self.loans = []
+        self.log_rows = []          # the change log, newest last (the latest LOG_KEEP entries)
 
     # Subclasses implement these. Operations mutate the list returned by
     # fetch() first, then call the matching primitive to persist the change.
@@ -222,11 +225,24 @@ class Backend:
     def _log(self, action, name, change, qty_after, note=""): raise NotImplementedError
 
     def load(self):
-        return self._result(self.fetch())
+        """Everything, including the change log (read here, not on every operation)."""
+        items = self.fetch()
+        try:
+            self.log_rows = self._read_log()[-LOG_KEEP:]
+        except Exception as exc:                 # history is nice to have; keep what we had
+            print("Could not read the log:", exc, file=sys.stderr)
+        return self._result(items)
+
+    def _read_log(self): raise NotImplementedError
+
+    def _remember(self, action, name, change, qty_after, note):
+        self.log_rows.append({"timestamp": _now(), "user": self.user, "action": action, "item": name,
+                              "change": str(change), "qty_after": str(qty_after), "note": note or ""})
+        del self.log_rows[:-LOG_KEEP]
 
     def _result(self, items):
         return {"items": items, "types": list(self.types), "orders": list(self.orders),
-                "loans": list(self.loans)}
+                "loans": list(self.loans), "log": list(self.log_rows)}
 
     def _stamp(self, obj):
         obj["updated_at"] = _now()
@@ -638,7 +654,15 @@ class LocalBackend(Backend):
     _insert_units = _update_units = _delete_units = _insert_type = _save
     _insert_order = _update_orders = _insert_loan = _update_loans = _save
 
+    def _read_log(self):
+        try:
+            with open(LOCAL_LOG, newline="") as f:
+                return [{h: (r.get(h) or "") for h in LOG_HEADERS} for r in csv.DictReader(f)]
+        except OSError:
+            return []
+
     def _log(self, action, name, change, qty_after, note=""):
+        self._remember(action, name, change, qty_after, note)
         new = not os.path.exists(LOCAL_LOG)
         with open(LOCAL_LOG, "a", newline="") as f:
             w = csv.writer(f)
@@ -899,7 +923,14 @@ class SheetsBackend(Backend):
         self.types_ws.append_row(self._as_row(self._type_cols, t),
                                  value_input_option="RAW", table_range="A1")
 
+    def _read_log(self):
+        rows = self.log.get_all_values()
+        cols = self._log_cols
+        return [{h: (r[i - 1].strip() if i <= len(r) else "") for h, i in cols.items()}
+                for r in rows[1:] if any(c.strip() for c in r)]
+
     def _log(self, action, name, change, qty_after, note=""):
+        self._remember(action, name, change, qty_after, note)
         row = self._as_row(self._log_cols, {
             "timestamp": _now(), "user": self.user, "action": action,
             "item": name, "change": change, "qty_after": qty_after, "note": note})

@@ -8,34 +8,33 @@ so several people can use the app at once and anyone can view the data in the br
 
 ## Features
 
-- Add, check out, restock/return, edit, and remove items. Double-click a row to check it
-  out, or to open its serial numbers / batches
-- **Item types** (Test Bench, TBox, Instruments, Cables, Disc, …) decide how an item is
-  tracked: by **serial number**, in **batches**, or by **count**. Add new types from the
-  Type dropdown with **+ New type…**
-- **Serial-numbered items** are loaned out unit by unit, with a note of where each one went.
-  Each unit has a status: working, loaned, broken, in repairs, or dormant
-- **Batches** (e.g. discs): each has a nickname, serial number, and quantity
-- **Loans**: check out always means lending, with a note of where it's going. The **On
-  loan** page shows everything out (serial units, counted items, and disc batches), where
-  it is, since when, and who loaned it, filtered by place (e.g. "Lab 3 (2)"). Return from
-  there. **− Remove** takes stock out for good instead
-- **Orders**: record what's been ordered (quantity, where to order it, and a note), see
-  everything on order, and mark orders received to add the stock automatically. Each item's
-  order link is shown on the main page, one click away
+The app has a sidebar with six pages:
+
+- **Overview**: the numbers at a glance (units in stock, on loan, low on stock, on order),
+  a stock-history chart for any item drawn from the change log, loans by place, the most
+  urgent items, and a **Needs attention** list with one-click fixes (order, return, open)
+- **Stock**: every item with filters (All, Low, Out of stock, Needs repair, On loan,
+  On order) and a type filter. Click an item to open its **detail panel**, the one place
+  for its actions (check out, return, restock, remove, order, edit), its serial numbers or
+  batches, open loans, order link, and recent history
+- **Loans**: everything checked out, grouped by place, with how long it's been out
+- **Orders**: open, received and cancelled orders, with links to reorder
+- **Activity**: the full change log, searchable and filterable
+- **Settings**: the Google Sheet connection, your name, the low-stock alert level, item
+  types, and updates
+
+How items are tracked:
+
+- **Item types** (Test Bench, TBox, Instruments, Cables, Disc, …) decide whether an item is
+  tracked by **serial number**, in **batches**, or by **count**
+- **Check out always means lending**, with a note of where it's going. Everything out shows
+  on the Loans page until it's returned. **− Remove** takes stock out for good instead
+- **Orders** record the quantity, where to order from, and a note. Marking one received adds
+  the stock
+- **Google Sheets sync**: the sheet is the database. The app pulls changes every minute,
+  and every change is written straight to the sheet and its **Log** tab
 - **Built-in updates**: when a new version is released, an **⬆ Update** button appears in
-  the app and installs it with one click
-- Low-stock and out-of-stock highlighting, with an adjustable alert level
-- **Sorting and filters on every table**: click a column header to sort, and click again
-  to reverse. The main list filters by type and by status (low stock, out of stock, on
-  order, on loan). The Serial numbers, Batches, and Orders windows have search boxes and
-  filters too
-- A "Last change" column showing who changed each item and when
-- **Google Sheets sync**: the sheet acts as the database. The app pulls changes every
-  minute (or when you click **↻ Sync**), and every change is written straight to the sheet
-- A **Log** tab in the sheet records every change: time, person, action, and amount
-- Works offline in local mode. In Sheets mode it keeps showing the last synced data if
-  the connection drops
+  the sidebar
 
 ## Install
 
@@ -50,21 +49,21 @@ including how to connect to the shared sheet.
 
 ### Building it yourself
 
-`./build_mac.sh --install` builds `Qave Inventory.app` from source and copies it to
+`./scripts/build_mac.sh --install` builds `Qave Inventory.app` from source and copies it to
 `/Applications`. Drop `--install` to only build into `dist/`.
 
-To publish a new version for everyone, bump `APP_VERSION` at the top of `qave_inventory.py`,
-commit, and push a matching tag (e.g. `v1.0.3`). GitHub Actions checks that the two match,
+To publish a new version for everyone, bump `APP_VERSION` in `src/app_info.py`,
+commit, and push a matching tag (e.g. `v2.0.0`). GitHub Actions checks that the two match,
 builds the app, and attaches it to a GitHub Release, which the install line downloads.
 
-**Windows:** run `build_windows.bat` on a Windows PC with Python 3. The app ends up in
+**Windows:** run `scripts\build_windows.bat` on a Windows PC with Python 3. The app ends up in
 `dist\Qave Inventory\Qave Inventory.exe`.
 
 **Run from source (for development):**
 
 ```bash
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
-.venv/bin/python qave_inventory.py
+.venv/bin/python src/qave_inventory.py
 ```
 
 ## Connect a Google Sheet
@@ -107,20 +106,20 @@ Every item has a **Type**, and each type is tracked one of three ways:
 | Batches | Disc | Each batch has a nickname, serial number, and quantity (e.g. `IM3.3 · 1000233-01 A · 10`) |
 | Count only | Cables | Just a quantity |
 
-To add a type, pick **+ New type…** at the bottom of the Type dropdown, then name it and
-choose how it's tracked. It's saved to the sheet's **Types** tab, so everyone gets it. To
+To add a type, pick **+ New type…** at the bottom of any Type dropdown (or **Settings →
+Item types**), then name it and choose how it's tracked. It's saved to the sheet's **Types** tab, so everyone gets it. To
 rename or delete a type, edit the Types tab directly.
 
-For serial and batch items, the quantity comes from the units or batches. Select the
-item and click **Serial numbers…** or **Batches…** to add, edit, or remove them. On a
-serial number, you can also change the status straight from the dropdown. To change an
-item's name or type, use **Edit…**.
+For serial and batch items, the quantity comes from the units or batches. Select the item
+on the Stock page and click **Serial numbers…** or **Batches…** in its panel (or double-click
+it) to add, edit, or remove them. On a serial number, you can also change the status straight
+from the dropdown. To change an item's name, type, or order link, click **Edit** in its panel.
 
 ### Checking out, returning, restocking, and removing
 
 **Check out means lending.** It always asks where the item is going, and everything checked
-out appears on the **On loan** page until it's returned. The main list shows **In stock**
-(on the shelf) and **On loan** side by side.
+out appears on the **Loans** page until it's returned. The Stock page shows **In stock**
+(on the shelf) and **On loan** side by side. All of these actions are in the item's panel.
 
 | | Serial number | Batches (discs) | Count |
 |---|---|---|---|
@@ -134,21 +133,21 @@ optional reason and isn't tracked afterwards. **Delete item** removes an entire 
 
 Every movement, with its note, is recorded in the **Log** tab.
 
-### On loan
+### Loans
 
-Click **On loan (N)** at the top right to see every loaned unit across all items: the item,
-serial number, where it is, since when, and who loaned it. Use the place filter (e.g.
-"Lab 3 — Priya (2)") or search to narrow it down, and **↩ Return…** to check a unit back
-in. The **On loan** card on the main page shows the total.
+The **Loans** page lists everything checked out across all items: the item, serial number or
+batch, how many, where it is, since when, and who loaned it. Click a place on the left (e.g.
+"Lab 3 — Priya  2") or search to narrow it down, and **↩ Return…** to check it back in.
+Loans out for more than 30 days are flagged, and also show under **Needs attention**.
 
 ### Orders
 
-Select an item and click **🛒 Order…** to record an order. Enter how many were ordered,
-the link to order from, and an optional note (vendor, PO number, expected date). The link
-is remembered on the item, so it's pre-filled next time. You can also set it with **Edit…**.
+Click **▣ Order** in an item's panel (or **+ New order** on the Orders page) to record an
+order. Enter how many were ordered, the link to order from, and an optional note (vendor, PO
+number, expected date). The link is remembered on the item, so it's pre-filled next time.
 
-Items on order show "· N on order" in the main list, and the **On order** card counts open
-orders. Click **Orders** (top right) to see them all. From there you can:
+The Stock page shows how many of each item are on order, and the **Orders** page lists them
+all. From there you can:
 
 - **✓ Mark received…** to enter how many arrived. Counted items get that many added.
   Discs are added to a batch you pick, or to a new batch. Serial-numbered items open the
@@ -208,9 +207,14 @@ can't be committed by accident.
 
 | File | What it is |
 |------|------------|
-| `qave_inventory.py` | The app window (PyQt5) |
-| `inventory_store.py` | Data layer: local JSON and Google Sheets backends |
-| `build_mac.sh` / `build_windows.bat` | Build the standalone app with PyInstaller |
+| `src/qave_inventory.py` | Starts the app |
+| `src/app_info.py` | App name and version (`APP_VERSION`) |
+| `src/data/store.py` | Data layer: local JSON and Google Sheets backends, change log |
+| `src/ui/main_window.py` | The window: sidebar, pages, syncing, and every action |
+| `src/ui/*_page.py` | The Overview, Stock, Loans, Orders, Activity, and Settings pages |
+| `src/ui/dialogs.py` | Check out / return / restock / remove, orders, items, serial numbers, batches |
+| `src/ui/widgets.py`, `common.py`, `theme.py` | Sidebar, KPI cards, chart, pills, tables, colours |
+| `scripts/build_mac.sh` / `build_windows.bat` | Build the standalone app with PyInstaller |
 | `install.sh` | One-line installer that downloads the latest release |
 | `.github/workflows/release.yml` | Builds and publishes the Mac app when a version tag is pushed |
 | `scripts/make_icon.py` | Regenerates `assets/icon.png` and `icon.icns` |
