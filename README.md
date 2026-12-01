@@ -87,8 +87,9 @@ share the sheet with. This is a one-time setup, about 10 minutes.
 7. **Configure the app.** In the app, click **⚙ Settings**, paste the sheet link, click
    **Choose key file…**, pick the JSON file, then click **Save**.
 
-The app creates **Inventory**, **Units**, **Types**, **Orders**, **Loans**, and **Log** tabs. If you were already using the
-app locally and the sheet is empty, it offers to upload your existing items.
+The app creates **Inventory**, **Units**, **Types**, **Orders**, **Loans**, and **Log** tabs. The sheet is
+the one source of truth: when the app connects, it shows what's in the sheet and never uploads
+data from a computer's offline copy into it.
 
 Each teammate installs the app and repeats step 7 with the same link and key file.
 

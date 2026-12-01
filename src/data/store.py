@@ -613,45 +613,6 @@ class Backend:
                       f'from batches; part number {new["part_number"]}')
         return self._result(items)
 
-    def upload(self, local_items, local_types=(), local_orders=(), local_loans=()):
-        """Copy items and types (e.g. from local mode) in, skipping names that exist."""
-        items = self.fetch()
-        for t in local_types:
-            if not any(x["name"].lower() == t["name"].lower() for x in self.types):
-                self.types.append(dict(t))
-                self._insert_type(t)
-        names = {i["name"].lower() for i in items}
-        new = []
-        for i in local_items:
-            if i["name"].lower() in names:
-                continue
-            it = {"id": i.get("id") or str(uuid.uuid4()), "name": i["name"],
-                  "type": i.get("type", ""), "qty": _to_int(i["qty"]),
-                  "order_link": i.get("order_link", ""), "part_number": i.get("part_number", ""),
-                  "alert_at": alert_value(i.get("alert_at")),
-                  "units": [dict(u) for u in i.get("units", [])]}
-            self._recount(it)
-            new.append(self._stamp(it))
-        if new:
-            items.extend(new)
-            self._insert(new)
-            for it in new:
-                if it["units"]:
-                    self._insert_units(it, it["units"])
-            self._log("import", f"{len(new)} items", "", "")
-        known = {o["id"] for o in self.orders}
-        ids = {i["id"] for i in items}
-        for o in local_orders:
-            if o["id"] not in known and o["item_id"] in ids:
-                self.orders.append(dict(o))
-                self._insert_order(o)
-        known = {ln["id"] for ln in self.loans}
-        for ln in local_loans:
-            if ln["id"] not in known and ln["item_id"] in ids:
-                self.loans.append(dict(ln))
-                self._insert_loan(ln)
-        return self._result(items)
-
 
 # ── local file ────────────────────────────────────────────────────────────────
 

@@ -309,19 +309,8 @@ class MainWindow(QMainWindow):
                                   "the connection works.")
 
     def _on_first_fetch(self, data):
-        local, local_types, local_orders, local_loans = (
-            [i for i in self.items if i.get("name")], list(self.types), list(self.orders), list(self.loans))
-        if not data["items"] and local:
-            reply = QMessageBox.question(
-                self, "Empty sheet",
-                f"The Google Sheet has no items yet.\n\nUpload the {len(local)} item(s) "
-                "currently on this computer to the sheet?",
-                QMessageBox.Yes | QMessageBox.No)
-            if reply == QMessageBox.Yes:
-                self._run(lambda: self.backend.upload(local, local_types, local_orders, local_loans),
-                          lambda d: self._set_items(d, f"Uploaded {len(local)} item(s)."),
-                          busy_msg="Uploading…")
-                return
+        # The sheet is the one source of truth: whatever this computer had offline is
+        # replaced by it, never pushed into it (even when the sheet is empty).
         self._set_items(data, "Loaded from Google Sheets.")
 
     def sync_now(self):
