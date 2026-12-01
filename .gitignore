@@ -15,3 +15,6 @@ service_account.json
 log.csv
 
 .DS_Store
+
+# Snapshots of real inventory data, for testing — never commit
+test-data/
