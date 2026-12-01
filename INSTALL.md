@@ -77,6 +77,28 @@ Python 3: download the code, then run `./scripts/build_mac.sh --install` in Term
 | App won't open after downloading the zip | Follow step 4 of *Download it instead of using Terminal* above. |
 | Want to uninstall | Drag **Qave Inventory** from Applications to the Trash. To also remove its settings, delete `~/Library/Application Support/QaveInventory`. |
 
+## Slack stock summary
+
+The shared sheet posts what's low, out of stock or needs repair to Slack on weekdays at about
+8:00, 12:00 and 17:00 (the sheet's time zone). The morning post always goes out; midday and end of day
+only post when something needs attention. It runs inside the Google Sheet, so it works even when
+nobody has the app open.
+
+It's already set up. To set it up again (for example on a new sheet):
+
+1. In Slack, make a Workflow Builder workflow that starts **From a webhook**, with one Text
+   variable named `text`, and a step that sends `{{text}}` to the channel. Publish it and copy the
+   `hooks.slack.com/triggers/…` URL.
+2. In the sheet, open **Extensions → Apps Script** and paste in
+   [`scripts/slack_stock_summary.gs`](scripts/slack_stock_summary.gs).
+3. Under **Project Settings → Script Properties**, add `SLACK_WEBHOOK` with the URL. (Or
+   `SLACK_EMAIL` with the channel's email address.) Never put the URL in the repo.
+4. Run **setUpSchedule** once and approve the permission prompt. Run **sendTestNow** to post right away.
+
+To change the times, edit `POST_HOURS` and run **setUpSchedule** again. To pause, delete the triggers
+on the Apps Script **Triggers** page. The posts run under the Google account that ran
+**setUpSchedule**, so they stop if that account loses edit access to the sheet.
+
 ---
 
 ### For Shiv: publishing a new version
