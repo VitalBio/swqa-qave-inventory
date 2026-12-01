@@ -40,15 +40,20 @@ jobs:
           name: Qave-Inventory-mac
           path: dist/Qave-Inventory-mac.zip
 
+      - name: Release notes from CHANGELOG.md
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          # this version's section of CHANGELOG.md, then how to install
+          awk -v v="## $GITHUB_REF_NAME" '$0==v{on=1;next} /^## v[0-9]/{on=0} on' CHANGELOG.md > notes.md
+          if [ ! -s notes.md ]; then
+            echo "::warning::No '## $GITHUB_REF_NAME' section in CHANGELOG.md; the release has install steps only."
+          fi
+          printf '\n---\n**Install or update:** click **⬆ Update** in the app, or see [INSTALL.md](https://github.com/shivthakar-vital/qave-inventory/blob/main/INSTALL.md).\n' >> notes.md
+
       - name: Publish release
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
           name: Qave Inventory ${{ github.ref_name }}
           files: dist/Qave-Inventory-mac.zip
-          body: |
-            **Install or update:** open Terminal and run
-            ```
-            curl -fsSL https://raw.githubusercontent.com/shivthakar-vital/qave-inventory/main/install.sh | bash
-            ```
-            Full instructions: [INSTALL.md](https://github.com/shivthakar-vital/qave-inventory/blob/main/INSTALL.md)
+          body_path: notes.md
